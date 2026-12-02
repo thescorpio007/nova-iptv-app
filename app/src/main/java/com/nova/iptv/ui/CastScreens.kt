@@ -351,7 +351,7 @@ class CastPairActivity : ComponentActivity() {
     }
 }
 
-/** 📩 A paired device wants to send something: only Accept / Decline here — what to do was chosen by the sender. */
+/** 📩 A paired device wants to send something: Accept (default) / Cancel here — what to do was chosen by the sender. */
 class CastAcceptActivity : ComponentActivity() {
     private var answered = false
     private fun answer(yes: Boolean) {
@@ -364,11 +364,12 @@ class CastAcceptActivity : ComponentActivity() {
         setContent {
             NovaTheme {
                 val ask by Cast.asking.collectAsStateWithLifecycle()
-                var left by remember { mutableIntStateOf(60) }
+                var left by remember { mutableIntStateOf(20) }
                 LaunchedEffect(ask) { if (ask == null) finish() }
                 LaunchedEffect(Unit) {
+                    // No answer = it starts by itself after 20 s (Cancel is the only way to stop it).
                     while (left > 0) { delay(1000); left-- }
-                    answer(false)
+                    answer(true)
                 }
                 Box(Modifier.fillMaxSize().background(Color(0xAA000000)), contentAlignment = Alignment.Center) {
                     val a = ask ?: return@Box
@@ -380,12 +381,12 @@ class CastAcceptActivity : ComponentActivity() {
                             when (a.action) { "download" -> "⬇  It will be downloaded to this device"; "play_dl" -> "⬇▶  It will be downloaded and played"; else -> "▶  It will be played now" },
                             fontWeight = FontWeight.Bold, modifier = Modifier.padding(vertical = 6.dp),
                         )
-                        Text("Only the link was sent. Accept starts it; Decline does nothing.", fontSize = 12.sp, color = Color(0xFF9FB3E0))
+                        Text("Only the link was sent. It starts by itself when the time runs out — Cancel stops it.", fontSize = 12.sp, color = Color(0xFF9FB3E0))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
                             Column(Modifier.weight(1f)) { WideButton("✔ Accept", primary = true) { answer(true) } }
-                            Column(Modifier.weight(1f)) { WideButton("✖ Decline") { answer(false) } }
+                            Column(Modifier.weight(1f)) { WideButton("✖ Cancel") { answer(false) } }
                         }
-                        Text("Declines by itself in $left s", fontSize = 12.sp, color = Color(0xFF9FB3E0))
+                        Text("Starts by itself in $left s", fontSize = 12.sp, color = Color(0xFF9FB3E0))
                     }
                 }
             }

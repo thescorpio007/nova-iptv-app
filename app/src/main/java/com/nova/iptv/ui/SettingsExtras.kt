@@ -337,6 +337,7 @@ fun DisplaySettings(vm: MainViewModel) {
         ChoiceRow(listOf("1" to "1 column", "2" to "2 columns"), s.liveColumns.toString()) { vm.setLiveColumns(it.toInt()) }
     }
 
+    AudioFirstCard()
     ReceiveFromPhonesCard()
 
     SettingsCard("Start-up") {
@@ -1909,7 +1910,19 @@ private fun HidePictureCard() {
 }
 
 
-/** 🔗 Paired devices & receiving: Nova devices that can send to each other (paired once with a code); every item asks first. */
+/** 🔊 First-choice audio language (French by default). */
+@Composable
+private fun AudioFirstCard() {
+    val ctx = LocalContext.current
+    val st = (ctx.applicationContext as com.nova.iptv.NovaApp).storage
+    var v by remember { mutableStateOf(st.audioFirst) }
+    SettingsCard("🔊 First-choice audio language", summary = if (v == "fr") "French" else "The video's own default") {
+        ChoiceRow(listOf("fr" to "French first", "orig" to "Video's default"), v) { v = it; st.audioFirst = it }
+        Hint("When a video has several sound tracks, Nova starts with the French one (found by its language tag, or by a name like FR / French / Français / VF). Without a French track the default plays. A track you pick by hand holds for that video only. External players (VLC…) choose their own.")
+    }
+}
+
+/** 🔗 Paired devices: Nova devices that can send to each other (paired once with a code); every item asks first. */
 @Composable
 private fun ReceiveFromPhonesCard() {
     val ctx = LocalContext.current

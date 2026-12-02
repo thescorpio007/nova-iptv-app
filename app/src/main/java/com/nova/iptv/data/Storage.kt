@@ -113,6 +113,11 @@ class Storage(context: Context) {
         get() = liveSlowAction == "switch"
         set(value) { liveSlowAction = if (value) "switch" else "stay" }
 
+    /** 🔊 First-choice audio language: "fr" (default), "orig" = the video's own default. */
+    var audioFirst: String
+        get() = prefs.getString("audio_first", "fr") ?: "fr"
+        set(v) = prefs.edit().putString("audio_first", v).apply()
+
     /** When the line is too slow for a channel: "switch" (other server), "similar" (popup, same server) or "stay". */
     var liveSlowAction: String
         get() = prefs.getString("live_slow_action", null)

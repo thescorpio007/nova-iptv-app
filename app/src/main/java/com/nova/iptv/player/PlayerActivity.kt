@@ -869,7 +869,7 @@ class PlayerActivity : ComponentActivity() {
             .apply {
                 if (item.isHls) setMimeType(MimeTypes.APPLICATION_M3U8)
                 // Growing download list: never speed up to "catch up" with its end.
-                if (item.url.startsWith("nova-dl://")) setLiveConfiguration(
+                if (item.url.startsWith("nova-dl://") || item.url.contains("/grow/video.m3u8")) setLiveConfiguration(
                     MediaItem.LiveConfiguration.Builder().setMinPlaybackSpeed(1f).setMaxPlaybackSpeed(1f).build()
                 )
                 (extraSubtitle ?: item.sidecarSubtitle?.let { android.net.Uri.parse(it) })?.let { sub ->
@@ -1051,8 +1051,12 @@ class PlayerActivity : ComponentActivity() {
         }
 
         val p = ensurePlayer(mode)
+        // 🔊 French first (when the video has several sound tracks).
+        if (app.storage.audioFirst == "fr") p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+            .setPreferredAudioLanguages("fra", "fre", "fr").build()
         val isRecording = LiveRec.isRecordingItem(item)
-        val growingHls = item.url.startsWith("nova-dl://") && item.url.endsWith(".m3u8") && !isRecording
+        val growingHls = (item.url.startsWith("nova-dl://") && item.url.endsWith(".m3u8") ||
+            item.url.contains("/dl/") && item.url.endsWith("/grow/video.m3u8")) && !isRecording
         // Streaming download while it runs: always from the beginning (jump anywhere inside the saved part).
         // ● A recording: from where you left it, from the start, or its newest part.
         val resumeAt = if (isRecording) when (item.startAt) {
@@ -1076,6 +1080,8 @@ class PlayerActivity : ComponentActivity() {
         }
         p.prepare()
         p.playWhenReady = true
+        // 📩 Sent by another device: it loads behind the question box and starts on Accept (or after 20 s).
+        if (com.nova.iptv.data.Cast.holding) p.playWhenReady = false
         applyBoost()
         applyNight()
 
@@ -1537,10 +1543,36 @@ class PlayerActivity : ComponentActivity() {
             .findViewById<TextView>(android.R.id.message)?.typeface = Typeface.MONOSPACE
     }
 
+    /** 🔊 French first: when no French sound track is playing and the video has one (by tag or by name), switch to it — once per video. */
+    private var frenchKey: String? = null
+    private fun frenchFirst(tracks: androidx.media3.common.Tracks) {
+        if (app.storage.audioFirst != "fr") return
+        val item = current ?: return
+        if (frenchKey == item.key) return
+        val audio = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+        if (audio.sumOf { it.length } < 2) return
+        frenchKey = item.key
+        val name = Regex("(?i)(^|[^a-z])(fr|fre|fra|french|fran[cç]ais|francais|vf|vff|vfi|truefrench)([^a-z]|$)")
+        fun isFrench(f: androidx.media3.common.Format) =
+            (f.language ?: "").lowercase().let { it == "fr" || it == "fra" || it == "fre" || it.startsWith("fr-") } ||
+                name.containsMatchIn(f.label ?: "")
+        val playing = audio.firstOrNull { g -> g.isSelected }?.let { g -> (0 until g.length).firstOrNull { g.isTrackSelected(it) }?.let { g.getTrackFormat(it) } }
+        if (playing != null && isFrench(playing)) return
+        for (g in audio) for (i in 0 until g.length) {
+            if (g.isTrackSupported(i) && isFrench(g.getTrackFormat(i))) {
+                Log.i("NovaTest", "AUDIO ${item.title}: French sound track chosen first (${describeFormat(g.getTrackFormat(i))})")
+                player?.let { p -> p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                    .setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, i)).build() }
+                return
+            }
+        }
+    }
+
     private val listener = object : Player.Listener {
         override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) { updateBadge() }
         override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
             updateBadge()
+            frenchFirst(tracks)
             // A picture is there but none of its formats can be decoded here: orange dot.
             val video = tracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }
             if (video.isNotEmpty() && video.none { g -> (0 until g.length).any { g.isTrackSupported(it) } }) {

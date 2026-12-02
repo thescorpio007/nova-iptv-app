@@ -125,6 +125,8 @@ object Cast {
     val asking = MutableStateFlow<Asking?>(null)
     /** The link of the last download started for a sender (its remote shows the progress). */
     @Volatile var dlUrl: String? = null
+    /** True while the question box is up and a video sent by another device is loading behind it (it starts on Accept). */
+    @Volatile var holding = false
 
     /** What the TV plays for a phone (the phone's remote shows it). */
     data class Now(val title: String, val pos: Long, val dur: Long, val playing: Boolean)
@@ -223,18 +225,31 @@ object Cast {
                             if (!canStartFromBackground()) return 409 to err("${LocalShare.deviceName(app)} can't show the question now — open Nova on it (or allow “Display over other apps”).")
                             if (asking.value != null) return 409 to err("${LocalShare.deviceName(app)} is already asking about another item — try again in a moment.")
                             val host = runCatching { Uri.parse(url).host }.getOrNull() ?: "this device"
-                            val ask = Asking(from, p.optString("title").ifBlank { "Video" }, host, action, System.currentTimeMillis() + 60_000)
+                            val ask = Asking(from, p.optString("title").ifBlank { "Video" }, host, action, System.currentTimeMillis() + 20_000)
                             asking.value = ask
-                            Handler(Looper.getMainLooper()).post {
+                            // Playing: it loads now, behind the box (paused), so it starts at once on Accept / after 20 s.
+                            val preload = action == "play" || p.optBoolean("stream")
+                            if (preload) { holding = true; playHere(p, from) }
+                            Handler(Looper.getMainLooper()).postDelayed({
                                 runCatching { app.startActivity(Intent(app, com.nova.iptv.ui.CastAcceptActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-                            }
+                            }, if (preload) 400L else 0L)
                             Log.i(TAG, "asked: $from wants to $action ${ask.title}")
-                            val yes = runCatching { ask.answer.get(60, java.util.concurrent.TimeUnit.SECONDS) }.getOrNull()
+                            val yes = runCatching { ask.answer.get(25, java.util.concurrent.TimeUnit.SECONDS) }.getOrNull()
                             asking.value = null
+                            holding = false
                             when (yes) {
-                                true -> { perform(p, from, action); 200 to JSONObject().put("ok", true).put("shown", true).toString() }
-                                false -> 403 to err("${LocalShare.deviceName(app)} declined.")
-                                else -> 408 to err("No answer from ${LocalShare.deviceName(app)}: nobody accepted in 60 s.")
+                                true -> {
+                                    if (preload) {
+                                        commands.tryEmit("play")
+                                        // The player screen may still be opening: say it once more a moment later.
+                                        Handler(Looper.getMainLooper()).postDelayed({ commands.tryEmit("play") }, 1500)
+                                    } else perform(p, from, action)
+                                    200 to JSONObject().put("ok", true).put("shown", true).toString()
+                                }
+                                else -> {
+                                    if (preload) { commands.tryEmit("stop"); Handler(Looper.getMainLooper()).postDelayed({ commands.tryEmit("stop") }, 1500) }
+                                    403 to err("${LocalShare.deviceName(app)} cancelled.")
+                                }
                             }
                         }
                     }
@@ -327,8 +342,85 @@ object Cast {
         return "http://$addr:${LocalShare.port()}/media/$token/" + Uri.encode(file)
     }
 
+    private val servedDl = ConcurrentHashMap<String, String>() // token → download id
+
+    /** 📤 Makes a download that is still running (or done) readable by the other device, growing as it downloads. */
+    fun serveDownload(d: DownloadItem): String? {
+        val addr = LocalShare.localAddress() ?: return null
+        val token = UUID.randomUUID().toString().replace("-", "")
+        servedDl[token] = d.id
+        val name = if (d.parts > 0) "grow/video.m3u8" else {
+            val ext = d.path.substringAfterLast('.', "").lowercase().takeIf { it.length in 2..4 } ?: "mp4"
+            "file/video.$ext"
+        }
+        return "http://$addr:${LocalShare.port()}/dl/$token/$name"
+    }
+
+    /** GET / HEAD /dl/<token>/…: the parts list (HLS) or the file bytes of a growing download; waits for what is not saved yet. */
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    private fun serveDl(method: String, path: String, headers: Map<String, String>, out: OutputStream): Boolean {
+        val rest = path.removePrefix("/dl/")
+        val id = servedDl[rest.substringBefore('/')]
+        fun fail(code: String) { runCatching { out.write("HTTP/1.1 $code\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray()); out.flush() } }
+        if (id == null) { fail("404 Not Found"); return true }
+        lastServed = System.currentTimeMillis()
+        val ctx = app.applicationContext
+        val http = (app as NovaApp).http
+        val ua = (app as NovaApp).storage.userAgent
+        val sub = rest.substringAfter('/')
+        var headSent = false
+        try {
+            if (sub.endsWith(".m3u8")) {
+                val ds = com.nova.iptv.player.GrowingHlsList(id, ctx, http, ua)
+                val bytes = try {
+                    ds.open(androidx.media3.datasource.DataSpec(Uri.parse("nova-dl://$id/video.m3u8")))
+                    val bo = java.io.ByteArrayOutputStream(); val b = ByteArray(16 * 1024)
+                    while (true) { val n = ds.read(b, 0, b.size); if (n < 0) break; bo.write(b, 0, n) }
+                    bo.toByteArray()
+                } finally { runCatching { ds.close() } }
+                out.write("HTTP/1.1 200 OK\r\nContent-Type: application/vnd.apple.mpegurl\r\nCache-Control: no-cache\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n".toByteArray())
+                if (method != "HEAD") out.write(bytes)
+                out.flush()
+                return true
+            }
+            val range = headers["range"]?.let { Regex("""bytes=(\d*)-(\d*)""").find(it) }
+            val start = range?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+            val endReq = range?.groupValues?.get(2)?.toLongOrNull() ?: -1L
+            val last = sub.substringAfterLast('/')
+            val ds = com.nova.iptv.player.GrowingFileDataSource(id, ctx, http, ua)
+            try {
+                val spec = androidx.media3.datasource.DataSpec.Builder().setUri(Uri.parse("nova-dl://$id/$last")).setPosition(start)
+                    .apply { if (endReq >= start) setLength(endReq - start + 1) }.build()
+                val remaining = ds.open(spec)
+                val known = remaining >= 0
+                val total = if (known) start + remaining else -1L
+                val mime = when (last.substringAfterLast('.').lowercase()) { "ts" -> "video/mp2t"; "mkv" -> "video/x-matroska"; else -> "video/mp4" }
+                val head = StringBuilder(if (range != null) "HTTP/1.1 206 Partial Content\r\n" else "HTTP/1.1 200 OK\r\n")
+                    .append("Content-Type: $mime\r\nAccept-Ranges: bytes\r\n")
+                if (known) head.append("Content-Length: $remaining\r\n")
+                if (known && range != null) head.append("Content-Range: bytes $start-${start + remaining - 1}/${if (total > 0) total else "*"}\r\n")
+                head.append("Connection: close\r\n\r\n")
+                out.write(head.toString().toByteArray()); headSent = true
+                if (method == "HEAD") { out.flush(); return true }
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    val n = ds.read(buf, 0, buf.size)
+                    if (n < 0) break
+                    out.write(buf, 0, n)
+                    lastServed = System.currentTimeMillis()
+                }
+                out.flush()
+            } finally { runCatching { ds.close() } }
+        } catch (e: Exception) {
+            Log.i(TAG, "growing download $id: ${e.message}")
+            if (!headSent) fail("503 Service Unavailable")
+        }
+        return true
+    }
+
     /** GET / HEAD /media/<token>/<name>: the file, with range requests (jump anywhere). True = answered. */
     fun serveMedia(method: String, path: String, headers: Map<String, String>, out: OutputStream): Boolean {
+        if (path.startsWith("/dl/")) return serveDl(method, path, headers, out)
         if (!path.startsWith("/media/")) return false
         val s = served[path.removePrefix("/media/").substringBefore('/')]
         if (s == null) {
@@ -472,10 +564,18 @@ object Cast {
         var url = item.url
         var stream = false
         if (url.startsWith("nova-dl://")) {
-            // A download in progress: only the original link is sent (the other device streams / downloads it itself).
-            val orig = item.downloadId?.let { com.nova.iptv.download.DownloadCenter.get(it) }?.takeIf { it.kind != "livebuffer" }?.url
-            url = orig?.takeIf { it.startsWith("http", true) }
-                ?: return null to "This download has no original link to send — send it again when it has finished."
+            val d = item.downloadId?.let { com.nova.iptv.download.DownloadCenter.get(it) }?.takeIf { it.kind != "livebuffer" }
+            if (d != null && action == "play") {
+                // 📤 A film still downloading (or finished) here: this device serves what is saved so far, growing — the
+                // other device plays it as it arrives; only this device talks to the provider.
+                val s = if (d.status == DownloadStatus.DONE && java.io.File(d.path).exists()) serve(d.path, item.title) else serveDownload(d)
+                url = s ?: return null to "This device has no Wi-Fi address — connect it to the same Wi-Fi."
+                stream = true
+            } else {
+                // Download there: only the original link is sent (the other device downloads it itself).
+                url = d?.url?.takeIf { it.startsWith("http", true) }
+                    ?: return null to "This download has no original link to send — send it again when it has finished."
+            }
         }
         if (action != "play" && (item.isLive || item.isLocal)) return null to "A live channel or a video stored on this device can only be played."
         if (item.isLocal) {

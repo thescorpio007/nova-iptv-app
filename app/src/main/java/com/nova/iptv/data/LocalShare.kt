@@ -188,7 +188,7 @@ object LocalShare {
             if (h.startsWith("Content-Length:", true)) length = h.substringAfter(':').trim().toIntOrNull() ?: 0
         }
         // 📺 A video of this phone, read by the TV (with jumps).
-        if ((method == "GET" || method == "HEAD") && path.startsWith("/media/")) {
+        if ((method == "GET" || method == "HEAD") && (path.startsWith("/media/") || path.startsWith("/dl/"))) {
             c.soTimeout = 0
             Cast.serveMedia(method, path, headers, c.getOutputStream())
             return
