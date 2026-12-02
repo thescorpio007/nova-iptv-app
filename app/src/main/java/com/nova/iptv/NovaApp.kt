@@ -78,6 +78,7 @@ class NovaApp : Application() {
         super.onCreate()
         com.nova.iptv.download.Sidecar.dir = java.io.File(filesDir, "dl-progress")
         storage = Storage(this)
+        com.nova.iptv.data.MemLog.start(this)
         Folders.customRoot = storage.storageRoot
         com.nova.iptv.data.Locations.init(this, storage)
         DownloadCenter.init(storage)

@@ -2647,12 +2647,12 @@ class PlayerActivity : ComponentActivity() {
             }.getOrNull()
             runCatching { r?.close() }
             runOnUiThread {
-                if (isFinishing || isDestroyed) { seed?.delete(); return@runOnUiThread }
+                if (isFinishing || isDestroyed) { seed?.let { f -> Thread { runCatching { f.delete() } }.start() }; return@runOnUiThread }
                 if (engineOn) player?.stop()
                 if (!engineOn) LiveBuffer.stop(this)
                 val d = (if (sched != null) LiveRec.start(this, sched.title, sched.url, sched.accountId, sched.icon, endsAt = sched.end, fixedEnd = true, then = sched.then, programme = sched.programme)
                 else LiveRec.start(this, item.title, item.url, item.saved.accountId, item.saved.icon, endsAt, seed = seed))
-                if (d == null) { seed?.delete(); return@runOnUiThread }
+                if (d == null) { seed?.let { f -> Thread { runCatching { f.delete() } }.start() }; return@runOnUiThread }
                 val h = LiveRec.hours(this)
                 session?.action("● Recording started" + (if (seed != null) " from the second on screen" else "") + " (background, $h h)")
                 val until = if (sched != null) "until ${LiveRec.hhmm(sched.end)}" else "for $h h"
@@ -3275,6 +3275,7 @@ class PlayerActivity : ComponentActivity() {
     private fun overlayAdapter(
         labels: List<String>, cursor: () -> Int?,
         decorate: ((Int, String) -> CharSequence)? = null,
+        trailing: ((Int) -> android.graphics.drawable.Drawable?)? = null,
         highlight: (Int) -> Boolean,
     ) =
         object : android.widget.ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, labels) {
@@ -3289,9 +3290,28 @@ class PlayerActivity : ComponentActivity() {
                 v.maxLines = 1
                 v.ellipsize = android.text.TextUtils.TruncateAt.END
                 v.setShadowLayer(4f, 0f, 1f, Color.BLACK)
+                if (trailing != null) v.setCompoundDrawablesRelativeWithIntrinsicBounds(null, null, trailing(position), null)
                 return v
             }
         }
+
+    /** The favourite heart at the right edge of a channel row: faint ♡ when not a favourite, red ♥ when it is. */
+    private fun heartDrawable(fav: Boolean): android.graphics.drawable.Drawable {
+        val size = dp(28)
+        return object : android.graphics.drawable.Drawable() {
+            private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                textSize = dp(22).toFloat(); textAlign = android.graphics.Paint.Align.CENTER
+                color = if (fav) 0xFFFF5A7A.toInt() else 0x66FFFFFF
+                if (fav) setShadowLayer(4f, 0f, 1f, Color.BLACK)
+            }
+            override fun draw(c: android.graphics.Canvas) { c.drawText(if (fav) "♥" else "♡", bounds.exactCenterX(), bounds.exactCenterY() + paint.textSize / 3f, paint) }
+            override fun setAlpha(a: Int) {}
+            override fun setColorFilter(cf: android.graphics.ColorFilter?) {}
+            @Suppress("OVERRIDE_DEPRECATION") override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
+            override fun getIntrinsicWidth() = size
+            override fun getIntrinsicHeight() = size
+        }
+    }
 
     /** Groups on the left, the highlighted group's channels on the right; the video keeps playing behind. */
     private fun buildChannelPanel(root: FrameLayout) {
@@ -3448,7 +3468,7 @@ class PlayerActivity : ComponentActivity() {
         channelCursor = playing.coerceAtLeast(0)
         channelListView.adapter = overlayAdapter(labels, { channelCursorIfActive() }, { i, label ->
             list.getOrNull(i)?.let { dotLabel(it, label, it.saved.key == playingKey) } ?: label
-        }) { i -> list.getOrNull(i)?.saved?.key == playingKey }
+        }, { i -> list.getOrNull(i)?.takeIf { !it.temporary }?.let { heartDrawable(app.storage.isFavorite(it.saved)) } }) { i -> list.getOrNull(i)?.saved?.key == playingKey }
         channelListView.setSelection(maxOf(0, channelCursor - 3))
         updateOverlayTitle()
     }
@@ -3894,6 +3914,7 @@ class PlayerActivity : ComponentActivity() {
         val s = app.storage
         if (!s.watchdog) return
         val item = current ?: return
+        com.nova.iptv.data.MemLog.what = "playing ${item.title} (${playerMode ?: "?"})"
         val p = player ?: return
         val now = android.os.SystemClock.elapsedRealtime()
         if (item.isLive && now - wdDiagAt > 5000) {
@@ -3972,6 +3993,10 @@ class PlayerActivity : ComponentActivity() {
      * restart the picture there), at most once every 20 s. Renews the connection only after 30 s with no video at all.
      */
     private val wdLiveFixes = ArrayDeque<Long>()
+    // A channel that keeps getting stuck (4+ fixes inside 2 minutes): stepping can't help, so reconnect, then try the other account.
+    private var escKey: String? = null
+    private var escLevel = 0
+    private var escAt = 0L
     private var repairBehindBefore: Int? = null
     private var wdLastAudio = -1
     private var repairNote = ""
@@ -4046,7 +4071,34 @@ class PlayerActivity : ComponentActivity() {
             while (wdLiveFixes.isNotEmpty() && now - wdLiveFixes.first() > 120_000) wdLiveFixes.removeFirst()
             wdLiveFixes.addLast(now)
             val n = wdLiveFixes.size
-            if (n >= 8) {
+            if (escKey != item.saved.key) { escKey = item.saved.key; escLevel = 0; escAt = 0L }
+            if (n >= 4 && now - escAt > 180_000) {
+                // Escalate: 1st time reconnect to the provider; 2nd time the same channel on your other account (if allowed).
+                escAt = now
+                escLevel++
+                wdLiveFixes.clear()
+                val index = PlaybackQueue.index
+                val s = app.storage
+                if (escLevel >= 2 && s.watchdogOtherAccount && s.accounts.size > 1) {
+                    lifecycleScope.launch {
+                        val other = runCatching { LiveCatalog.sameChannelElsewhere(app, item) }.getOrNull()
+                        if (other != null && current?.saved?.key == item.saved.key) {
+                            PlaybackQueue.items = PlaybackQueue.items.toMutableList().also { it[index] = other }
+                            val acc = s.accounts.firstOrNull { it.id == other.saved.accountId }?.name ?: "another account"
+                            logHealth(item, "keeps getting stuck", "switched to “${other.title}” on $acc")
+                            Toast.makeText(this@PlayerActivity, "Channel unstable — switched to $acc", Toast.LENGTH_LONG).show()
+                            startPlayback(index, quiet = true, keepTweaks = false)
+                        } else {
+                            logHealth(item, "keeps getting stuck", "reconnected to the provider")
+                            startPlayback(index, quiet = true, keepTweaks = true)
+                        }
+                    }
+                    "looking for the same channel on your other account"
+                } else {
+                    startPlayback(index, quiet = true, keepTweaks = true)
+                    "reconnected to the provider (it kept getting stuck)"
+                }
+            } else if (n >= 8) {
                 p.stop(); p.prepare(); p.playWhenReady = true
                 "restarted the picture at the same place (cushion kept)"
             } else {
@@ -4522,6 +4574,7 @@ class PlayerActivity : ComponentActivity() {
                         val added = app.storage.toggleFavorite(ch.saved)
                         Log.i("NovaTest", "FAVORITE ${if (added) "added" else "removed"}: ${ch.title}")
                         Toast.makeText(this, if (added) "★ Added to Favorites: ${ch.title}" else "Removed from Favorites: ${ch.title}", Toast.LENGTH_SHORT).show()
+                        (channelListView.adapter as? android.widget.BaseAdapter)?.notifyDataSetChanged()
                     }
                 } else {
                     pickOverlayChannel(channelCursor)
@@ -4725,6 +4778,7 @@ class PlayerActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        com.nova.iptv.data.MemLog.what = ""
         orientationListener?.disable()
         soundDeviceCallback?.let { cb -> if (android.os.Build.VERSION.SDK_INT >= 23) runCatching { (getSystemService(AUDIO_SERVICE) as android.media.AudioManager).unregisterAudioDeviceCallback(cb) } }
         if (castFrom != null && com.nova.iptv.data.Cast.generation.value == castGen) com.nova.iptv.data.Cast.restoreQueue()

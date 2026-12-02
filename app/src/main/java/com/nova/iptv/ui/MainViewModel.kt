@@ -716,6 +716,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         ).show()
     }
 
+    /** Edit mode: moves an account before (-1) or after (+1) its neighbour. The order is saved. */
+    fun moveAccount(id: String, delta: Int) {
+        val list = storage.accounts.toMutableList()
+        val i = list.indexOfFirst { it.id == id }
+        val j = i + delta
+        if (i < 0 || j < 0 || j >= list.size) return
+        list.add(j, list.removeAt(i))
+        storage.accounts = list
+        accounts.value = list
+        android.util.Log.i("NovaTest", "ACCOUNT moved ${list[j].name} to place ${j + 1}")
+    }
+
     fun toggleSection(z: Zone<*>, accountId: String) =
         updateOrg { it.copy(closedSections = Org.toggle(it.closedSections, "${z.code}|$accountId")) }
 

@@ -584,16 +584,26 @@ private fun <T> GroupPanel(
         sections.forEach { sec ->
             if (multi) {
                 item(key = "hdr-${sec.account.id}") {
-                    FocusBox(
-                        onClick = { vm.toggleSection(z, sec.account.id) },
-                        modifier = Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 2.dp),
-                    ) {
-                        Text(
-                            (if (sec.closed) "▸  " else "▾  ") + sec.account.name + "  (${sec.groups.size})",
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 14.sp,
+                    val pos = sections.indexOf(sec)
+                    Row(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                        FocusBox(
+                            onClick = { vm.toggleSection(z, sec.account.id) },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text(
+                                (if (sec.closed) "▸  " else "▾  ") + sec.account.name + "  (${sec.groups.size})",
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp,
+                            )
+                        }
+                        // Edit mode: move the whole account before / after the others.
+                        if (edit) EditControls(
+                            hidden = false,
+                            onUp = if (pos > 0) ({ vm.moveAccount(sec.account.id, -1) }) else null,
+                            onDown = if (pos < sections.size - 1) ({ vm.moveAccount(sec.account.id, 1) }) else null,
+                            onToggleHidden = null,
                         )
                     }
                 }

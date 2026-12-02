@@ -103,7 +103,9 @@ class ReadAheadBuffer(
         val old = parent?.listFiles { f -> f.name.startsWith(d.name + ".old-") }.orEmpty().toMutableList()
         if (d.exists()) {
             val aside = File(parent, d.name + ".old-" + System.nanoTime())
-            if (d.renameTo(aside)) old += aside else d.deleteRecursively()
+            // Never delete on the caller's (screen) thread: a slow USB drive froze Nova for 5 s (ANR). If the rename
+            // fails, the folder itself is deleted in the background thread below.
+            if (d.renameTo(aside)) old += aside else old += d
         }
         if (old.isNotEmpty()) Thread({ old.forEach { runCatching { it.deleteRecursively() } } }, "nova-readahead-clear").apply { isDaemon = true }.start()
     }

@@ -199,6 +199,8 @@ object PlaybackLog {
         val from = if (days <= 1) startOfToday() else System.currentTimeMillis() - days * 24 * 3600_000L
         if (health.isEmpty()) sb.appendLine("none")
         health.take(80).forEach { sb.appendLine(it.replace('|', ' ')) }
+        sb.appendLine("──────────────── MEMORY (one sample a minute) ──")
+        MemLog.report(context).forEach { sb.appendLine(it) }
         sb.appendLine("──────────────── APP ────────────────────")
         val logs = runCatching { java.io.File(Folders.keepDir(context, "Logs").path).listFiles() }.getOrNull().orEmpty()
             .filter { it.name.startsWith("problem-") && it.lastModified() >= from }.sortedByDescending { it.lastModified() }
