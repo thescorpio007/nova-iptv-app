@@ -196,11 +196,14 @@ object ExternalBridge {
                 Thread({ handle(sock) }, "nova-bridge-conn").apply { isDaemon = true }.start()
             }
         }, "nova-bridge-accept").apply { isDaemon = true }.start()
-        // Nobody connected / the player has gone for 2 minutes: free the buffer and the connection.
+        // Nobody connected / the player has gone: free the buffer and the connection. A live channel is freed after
+        // 20 s (a player that only retries comes back within a second or two); films keep 2 minutes.
         Thread({
             while (!srv.isClosed) {
-                try { Thread.sleep(10_000) } catch (e: InterruptedException) { break }
-                if (session != null && active == 0 && System.currentTimeMillis() - lastActivity > 120_000) stop(c)
+                try { Thread.sleep(2_000) } catch (e: InterruptedException) { break }
+                val s = session ?: continue
+                val limit = if (s.live) 20_000L else 120_000L
+                if (active == 0 && System.currentTimeMillis() - lastActivity > limit) stop(c)
             }
         }, "nova-bridge-idle").apply { isDaemon = true }.start()
     }

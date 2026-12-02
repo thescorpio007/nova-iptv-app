@@ -1568,7 +1568,8 @@ private fun AgeBanner(count: Int, what: String) {
 @Composable
 private fun recordingCount(): Int {
     val items by com.nova.iptv.download.DownloadCenter.items.collectAsState()
-    return items.count { it.status == com.nova.iptv.data.DownloadStatus.RECORDING }
+    // The live engine's hidden buffer (kind "livebuffer") is not a recording the user made: not counted, not blinking.
+    return items.count { it.status == com.nova.iptv.data.DownloadStatus.RECORDING && it.kind != "livebuffer" }
 }
 
 /** How many films / episodes / links are downloading right now (⬇ blinks light green while > 0). */
