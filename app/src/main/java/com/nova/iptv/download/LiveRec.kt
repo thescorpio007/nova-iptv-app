@@ -615,8 +615,27 @@ internal class Segmenter(private val indexFile: File) {
         cat.onKeyPicture = { at, pts, skipFrom -> onKey(at, pts, skipFrom) }
     }
 
+    /** 🔗 After a reconnect that was not joined exactly: key pictures that only repeat what is stored are not cut points. */
+    private var dropping = false
+    private var baseline = -1L
+    private var dropWall = 0L
+    private var overlapKeys = 0
+    private var overlapSec = 0.0
+    /** Told once when such repeated key pictures were left out: (how many, how many seconds back the oldest reached). */
+    var onOverlap: ((Int, Double) -> Unit)? = null
+
     fun newConnection() {
+        baseline = cat.maxPts // the newest picture time of the old connection (before the new data is scanned)
+        dropping = baseline >= 0 && segStart >= 0
+        dropWall = SystemClock.elapsedRealtime()
+        overlapKeys = 0; overlapSec = 0.0
         cat.newConnection()
+    }
+
+    private fun endOverlap() {
+        dropping = false
+        if (overlapKeys > 0) onOverlap?.invoke(overlapKeys, overlapSec)
+        overlapKeys = 0; overlapSec = 0.0
     }
 
     fun scan(b: ByteArray, from: Int, n: Int, base: Long) {
@@ -654,6 +673,25 @@ internal class Segmenter(private val indexFile: File) {
     private fun onKey(at: Long, pts: Long, skipFrom: Long) {
         keysSeen++
         val now = SystemClock.elapsedRealtime()
+        if (dropping) {
+            if (pts < 0 || now - dropWall > 15_000) endOverlap()
+            else {
+                val d = (pts - baseline) and ((1L shl 33) - 1)
+                val sd = (if (d >= (1L shl 32)) d - (1L shl 33) else d) / 90_000.0
+                if (sd <= 0.0 && sd > -20.0) {
+                    // This key picture only repeats video that is already stored: the old part ends where the new
+                    // data started, and the next key picture that is really new starts the next part.
+                    if (segStart >= 0 && skipFrom > segStart) {
+                        emit(segStart, skipFrom - segStart, estimate(skipFrom - segStart, (now - segWall) / 1000.0))
+                    }
+                    segStart = -1
+                    overlapKeys++
+                    if (-sd > overlapSec) overlapSec = -sd
+                    return
+                }
+                endOverlap()
+            }
+        }
         if (segStart < 0) { // the part before the first key picture is left out
             val pat = cat.lastPatAt
             segStart = if (pat in 0 until at && at - pat <= 64L * 1024) pat else at

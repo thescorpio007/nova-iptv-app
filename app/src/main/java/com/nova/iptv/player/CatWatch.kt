@@ -58,6 +58,15 @@ class CatWatch {
     @Volatile var found = 0
         private set
 
+    /** The newest picture time (PTS, 90 kHz) seen so far, and what it was when the last reconnect began: -1 = none. */
+    @Volatile var maxPts = -1L
+        private set
+
+    private fun notePts(pts: Long) {
+        val m = maxPts
+        if (m < 0 || ((pts - m) and 0x1FFFFFFFFL) < (1L shl 32)) maxPts = pts
+    }
+
     /** A new connection to the provider: the new data starts in the middle of a picture group. */
     fun newConnection() {
         carryLen = 0
@@ -146,7 +155,11 @@ class CatWatch {
             if (lastCc >= 0 && !disc && cc != lastCc && cc != ((lastCc + 1) and 15)) damage(at, false)
             lastCc = cc
         }
-        if (pusi && onKeyPicture != null) pesPts = ptsOf(p, payload, o + 188)
+        if (pusi) {
+            val pp = ptsOf(p, payload, o + 188)
+            if (pp >= 0) notePts(pp)
+            if (onKeyPicture != null) pesPts = pp
+        }
         if (pusi && (rai || startsKeyPicture(p, payload, o + 188))) keyPicture(at)
     }
 

@@ -92,6 +92,28 @@ class LiveRelay(
     /** A damaged part was skipped while reading: (seconds of stream skipped). Called on the player's loading thread. */
     @Volatile var onCatSkip: ((Double) -> Unit)? = null
 
+    /** 🔗 Told (once per reconnect) how the new connection was joined to what is stored: for the report. */
+    @Volatile var onJoin: ((String) -> Unit)? = null
+    @Volatile private var connStartedAt = 0L
+    @Volatile private var lastConnSec = 0L
+
+    /** 🔗 Reconnect: the repeated part of the new connection is left out, so nothing is played twice. */
+    private val splice = TsSplice(object : TsSplice.Out {
+        override fun packets(b: ByteArray, from: Int, len: Int) {
+            append(b, len, from)
+            tap?.invoke(b, from, len)
+        }
+
+        override fun joined(seamless: Boolean, droppedBytes: Long, note: String) {
+            if (!seamless) catWatch.newConnection()
+            if (note == "first connection") return
+            val gap = if (lastDataAt > 0) (android.os.SystemClock.elapsedRealtime() - lastDataAt) / 1000 else 0L
+            val bps = mediaBytesPerSec
+            val rep = if (droppedBytes > 0) "%d KB%s repeated video left out".format(droppedBytes / 1024, if (bps > 0) " (≈ %.1f s)".format(droppedBytes / bps) else "") else "nothing repeated"
+            onJoin?.invoke("previous connection lasted $lastConnSec s · gap $gap s · " + (if (seamless) "✔ joined exactly: $rep" else "joined as it came: $note"))
+        }
+    })
+
     init {
         dir.mkdirs()
         dir.listFiles()?.forEach { if (it.name.startsWith("seg_")) it.delete() }
@@ -105,6 +127,7 @@ class LiveRelay(
         val buf = ByteArray(64 * 1024)
         while (running) {
             try {
+                splice.end()
                 val request = Request.Builder().url(url).header("User-Agent", userAgent).build()
                 val c = client.newCall(request)
                 call = c
@@ -112,51 +135,59 @@ class LiveRelay(
                     lastHttpCode = resp.code
                     if (!resp.isSuccessful) throw IOException("Server returned HTTP ${resp.code}")
                     val input = (resp.body ?: throw IOException("Empty response")).byteStream()
+                    connStartedAt = android.os.SystemClock.elapsedRealtime()
                     var windowStart = System.nanoTime()
                     var windowBytes = 0L
                     // Some channels (M6, CANAL+…) start with bytes that aren't video (cut packet, a few junk bytes):
                     // the player then says "stream not recognised" and the connection was restarted again and again.
                     // Instead, keep only what starts at the first real MPEG-TS packet of each connection.
                     val start = java.io.ByteArrayOutputStream()
-                    catWatch.newConnection()
                     var aligned = false
-                    while (running) {
-                        val n = input.read(buf)
-                        if (n < 0) break
-                        if (n == 0) continue
-                        if (!aligned) {
-                            start.write(buf, 0, n)
-                            val bytes = start.toByteArray()
-                            val at = tsSync(bytes)
-                            if (at < 0 && bytes.size < START_SCAN_BYTES) continue
-                            aligned = true
-                            val from = if (at < 0) 0 else at // not MPEG-TS at all: pass everything on as it is
-                            if (from > 0) {
-                                skippedStartBytes += from
-                                android.util.Log.i("NovaTest", "RELAY skipped $from bytes before the first video packet")
+                    var passThrough = false
+                    try {
+                        while (running) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            if (n == 0) continue
+                            if (!aligned) {
+                                start.write(buf, 0, n)
+                                val bytes = start.toByteArray()
+                                val at = tsSync(bytes)
+                                if (at < 0 && bytes.size < START_SCAN_BYTES) continue
+                                aligned = true
+                                val from = if (at < 0) 0 else at // not MPEG-TS at all: pass everything on as it is
+                                if (from > 0) {
+                                    skippedStartBytes += from
+                                    android.util.Log.i("NovaTest", "RELAY skipped $from bytes before the first video packet")
+                                }
+                                val len = bytes.size - from
+                                if (at < 0) {
+                                    passThrough = true
+                                    catWatch.newConnection()
+                                    if (len > 0) { append(bytes, len, from); tap?.invoke(bytes, from, len) }
+                                } else {
+                                    splice.begin()
+                                    if (len > 0) splice.feed(bytes, from, len)
+                                }
+                                consecutiveFailures = 0
+                                lastError = null
+                                windowBytes += len
+                                continue
                             }
-                            val len = bytes.size - from
-                            if (len > 0) {
-                                append(bytes, len, from)
-                                tap?.invoke(bytes, from, len)
-                            }
+                            if (passThrough) { append(buf, n); tap?.invoke(buf, 0, n) } else splice.feed(buf, 0, n)
                             consecutiveFailures = 0
                             lastError = null
-                            windowBytes += len
-                            continue
+                            windowBytes += n
+                            val elapsed = System.nanoTime() - windowStart
+                            if (elapsed > 3_000_000_000L) {
+                                val rate = windowBytes * 1e9 / elapsed
+                                bytesPerSec = if (bytesPerSec == 0.0) rate else bytesPerSec * 0.7 + rate * 0.3
+                                windowStart = System.nanoTime()
+                                windowBytes = 0
+                            }
                         }
-                        append(buf, n)
-                        tap?.invoke(buf, 0, n)
-                        consecutiveFailures = 0
-                        lastError = null
-                        windowBytes += n
-                        val elapsed = System.nanoTime() - windowStart
-                        if (elapsed > 3_000_000_000L) {
-                            val rate = windowBytes * 1e9 / elapsed
-                            bytesPerSec = if (bytesPerSec == 0.0) rate else bytesPerSec * 0.7 + rate * 0.3
-                            windowStart = System.nanoTime()
-                            windowBytes = 0
-                        }
+                    } finally {
+                        if (connStartedAt > 0) lastConnSec = (android.os.SystemClock.elapsedRealtime() - connStartedAt) / 1000
                     }
                 }
             } catch (e: Exception) {

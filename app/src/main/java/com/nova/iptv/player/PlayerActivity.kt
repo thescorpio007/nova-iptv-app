@@ -797,6 +797,8 @@ class PlayerActivity : ComponentActivity() {
     /** 📼 New engine › "When you close the film: keep it": the film you leave is finished in Downloads. */
     /** ↗ The film was handed to an external player as a download: nothing more to "keep" (one connection only). */
     private var skipKeep = false
+    /** Live channel handed to an external player: its saved buffer (live engine) keeps feeding it after this screen closes. */
+    private var keepLive = false
 
     private fun keepFilmIfWanted(item: PlayItem?) {
         if (skipKeep) return
@@ -973,6 +975,7 @@ class PlayerActivity : ComponentActivity() {
         // Another channel's hidden files are deleted; the same channel's buffer is kept (quiet restarts, coming back).
         if (item.isLive && !item.isHls && app.storage.liveDiskBuffer && LiveBuffer.on(this)) LiveBuffer.start(this, item)
         else if (LiveBuffer.activeFor(item.url) == null) LiveBuffer.stop(this)
+        LiveBuffer.playerHolds = LiveBuffer.activeFor(item.url)
 
         val mode = modeFor(item)
 
@@ -1007,6 +1010,7 @@ class PlayerActivity : ComponentActivity() {
                 it.catOn = CatWatch.on(this)
                 val forItem = item
                 it.onCatSkip = { secs -> handler.post { catSkipped(forItem, secs) } }
+                it.onJoin = { txt -> runCatching { app.storage.addReconnect(forItem.title, "classic engine · $txt") } }
             }
         }
 
@@ -2377,7 +2381,7 @@ class PlayerActivity : ComponentActivity() {
         player?.stop()
         val pkg = app.storage.failApp.takeIf { it != "ask" && it != "none" }
         Log.i("NovaTest", "OTHER APP open ${item.title} in ${pkg ?: "chooser"}")
-        if (ExternalPlayer.open(this, item, pkg)) { skipKeep = true; finish() }
+        if (ExternalPlayer.open(this, item, pkg)) { skipKeep = true; keepLive = item.isLive; finish() }
     }
 
     private fun cancelTimers() {
@@ -3188,7 +3192,7 @@ class PlayerActivity : ComponentActivity() {
         player?.stop()
         val choice = app.storage.playerFor(item.kind)
         val pkg = choice.takeIf { it != "builtin" && it != "ask" }
-        if (ExternalPlayer.open(this, item, pkg)) finish()
+        if (ExternalPlayer.open(this, item, pkg)) { keepLive = item.isLive; finish() }
     }
 
     private fun downloadCurrent() {
@@ -4819,7 +4823,8 @@ class PlayerActivity : ComponentActivity() {
         handler.removeCallbacksAndMessages(null)
         epgJob?.cancel()
         // 📼 Back (leaving the player): the hidden live files are deleted. Destroyed in the background: kept.
-        if (isFinishing) LiveBuffer.stop(this)
+        if (isFinishing) LiveBuffer.playerHolds = null
+        if (isFinishing && !keepLive) LiveBuffer.stop(this)
         if (isFinishing) keepFilmIfWanted(current)
         if (Recorder.isRecording) Recorder.stop()
         player?.release()

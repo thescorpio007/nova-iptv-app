@@ -18,6 +18,7 @@ import com.nova.iptv.NovaApp
 import com.nova.iptv.data.DownloadItem
 import com.nova.iptv.data.DownloadStatus
 import com.nova.iptv.player.PlayItem
+import com.nova.iptv.player.TsSplice
 import okhttp3.Call
 import okhttp3.Request
 import java.io.File
@@ -38,6 +39,8 @@ object LiveBuffer {
 
     @Volatile var current: Buf? = null
         private set
+    /** The buffer Nova's own player is watching now (an external-player feed of the same buffer must not delete it). */
+    @Volatile var playerHolds: String? = null
     /** Seconds of the oldest parts already deleted (the player's window starts after them). */
     @Volatile var droppedSec = 0.0
     @Volatile var savedSec = 0.0
@@ -351,6 +354,11 @@ class LiveBufferService : Service() {
         val index = HlsDownload.indexFile(d.path)
         runCatching { index.delete() }
         val seg = Segmenter(index)
+        seg.onOverlap = { keys, sec ->
+            val txt = "picture times: $keys repeated key picture(s) (up to %.1f s back) left out".format(sec)
+            Log.i("NovaTest", "LIVEBUF ${d.title}: $txt")
+            runCatching { app.storage.addReconnect(d.title, "live engine · $txt") }
+        }
         seg.splitSec = LiveBuffer.fileSec(this).toDouble()
         // Every part written: kept in order (file, seconds, new timeline) for deleting the oldest.
         class Part(val file: Int, val sec: Double, val disc: Boolean)
@@ -446,39 +454,69 @@ class LiveBufferService : Service() {
                 Log.i("NovaTest", "LIVEBUF parts ${d.title}: ${seg.count} (${seg.totalSec.toLong()} s, file ${seg.fileNo}, ${seg.skips} damaged left out)")
             }
         }
+        // 🔗 Reconnect (the provider cut the line): the repeated part of the new connection is left out.
+        var lastConnSec = 0L
+        val splice = TsSplice(object : TsSplice.Out {
+            override fun packets(b: ByteArray, from: Int, len: Int) = store(b, from, len)
+
+            override fun joined(seamless: Boolean, droppedBytes: Long, note: String) {
+                if (!seamless) seg.newConnection()
+                if (note == "first connection") return
+                val gap = if (lastDataAt > 0) (SystemClock.elapsedRealtime() - lastDataAt) / 1000 else 0L
+                val bps = LiveBuffer.mediaBps
+                val rep = if (droppedBytes > 0) "%d KB%s repeated video left out".format(droppedBytes / 1024, if (bps > 0) " (≈ %.1f s)".format(droppedBytes / bps) else "") else "nothing repeated"
+                val txt = "previous connection lasted $lastConnSec s · gap $gap s · " + (if (seamless) "✔ joined exactly: $rep" else "joined as it came: $note")
+                Log.i("NovaTest", "LIVEBUF reconnect ${d.title}: $txt")
+                runCatching { app.storage.addReconnect(d.title, "live engine · $txt") }
+            }
+        })
         try {
             while (alive()) {
                 try {
+                    splice.end()
                     val c = app.http.newCall(Request.Builder().url(d.url).header("User-Agent", app.storage.userAgent).build())
                     call = c
                     c.execute().use { resp ->
                         if (!resp.isSuccessful) throw IOException("Server returned HTTP ${resp.code}")
                         val input = (resp.body ?: throw IOException("Empty response")).byteStream()
-                        seg.newConnection()
+                        val connAt = SystemClock.elapsedRealtime()
                         val start = java.io.ByteArrayOutputStream()
                         var aligned = false
+                        var passThrough = false
                         var first = true
-                        while (alive()) {
-                            val n = input.read(buf)
-                            if (n < 0) break
-                            if (n == 0) continue
-                            if (first) {
-                                first = false
-                                connections++
-                                if (connections > 1 && lastDataAt > 0) Log.i("NovaTest", "LIVEBUF reconnected ${d.title}: gap ${(SystemClock.elapsedRealtime() - lastDataAt) / 1000} s")
-                                failures = 0
+                        try {
+                            while (alive()) {
+                                val n = input.read(buf)
+                                if (n < 0) break
+                                if (n == 0) continue
+                                if (first) {
+                                    first = false
+                                    connections++
+                                    if (connections > 1 && lastDataAt > 0) Log.i("NovaTest", "LIVEBUF reconnected ${d.title}: gap ${(SystemClock.elapsedRealtime() - lastDataAt) / 1000} s")
+                                    failures = 0
+                                }
+                                if (!aligned) {
+                                    start.write(buf, 0, n)
+                                    val bytes = start.toByteArray()
+                                    val at = tsSync(bytes)
+                                    if (at < 0 && bytes.size < 1024 * 1024) continue
+                                    aligned = true
+                                    val from = if (at < 0) 0 else at
+                                    if (at < 0) {
+                                        // not MPEG-TS at all: stored as it comes
+                                        passThrough = true
+                                        seg.newConnection()
+                                        if (bytes.size - from > 0) store(bytes, from, bytes.size - from)
+                                    } else {
+                                        splice.begin()
+                                        if (bytes.size - from > 0) splice.feed(bytes, from, bytes.size - from)
+                                    }
+                                    continue
+                                }
+                                if (passThrough) store(buf, 0, n) else splice.feed(buf, 0, n)
                             }
-                            if (!aligned) {
-                                start.write(buf, 0, n)
-                                val bytes = start.toByteArray()
-                                val at = tsSync(bytes)
-                                if (at < 0 && bytes.size < 1024 * 1024) continue
-                                aligned = true
-                                val from = if (at < 0) 0 else at
-                                if (bytes.size - from > 0) store(bytes, from, bytes.size - from)
-                                continue
-                            }
-                            store(buf, 0, n)
+                        } finally {
+                            lastConnSec = (SystemClock.elapsedRealtime() - connAt) / 1000
                         }
                     }
                 } catch (e: Exception) {

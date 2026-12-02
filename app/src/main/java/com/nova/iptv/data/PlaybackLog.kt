@@ -199,6 +199,9 @@ object PlaybackLog {
         val from = if (days <= 1) startOfToday() else System.currentTimeMillis() - days * 24 * 3600_000L
         if (health.isEmpty()) sb.appendLine("none")
         health.take(80).forEach { sb.appendLine(it.replace('|', ' ')) }
+        sb.appendLine("──────────────── LIVE RECONNECTS (provider cut the line, Nova joined again) ──")
+        val recs = runCatching { (context.applicationContext as com.nova.iptv.NovaApp).storage.reconnectLog }.getOrDefault(emptyList())
+        if (recs.isEmpty()) sb.appendLine("none") else recs.forEach { sb.appendLine(it.replace('|', ' ')) }
         sb.appendLine("──────────────── MEMORY (one sample a minute) ──")
         MemLog.report(context).forEach { sb.appendLine(it) }
         sb.appendLine("──────────────── APP ────────────────────")

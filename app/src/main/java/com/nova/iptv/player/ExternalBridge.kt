@@ -20,7 +20,9 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSpec
 import com.nova.iptv.data.DownloadStatus
 import com.nova.iptv.download.DownloadCenter
+import com.nova.iptv.download.HlsDownload
 import com.nova.iptv.download.LiveBuffer
+import com.nova.iptv.download.LiveRec
 import java.io.File
 import java.io.IOException
 import java.net.InetAddress
@@ -32,14 +34,15 @@ import java.util.UUID
  * ↗ External players read from NOVA, not from the provider: Nova downloads (one connection, its own buffer
  * settings) and serves the video on a local address (127.0.0.1) that only this box can reach.
  *  - films / series: Nova's read-ahead buffer, with "play from here" (HTTP Range) so seeking works;
- *  - Live TV (.ts): Nova's live relay, a continuous stream.
+ *  - Live TV (.ts): Nova's live engine buffer (the channel is saved behind the scenes, one connection, and the
+ *    player is fed from those saved parts); without the live engine, Nova's live relay.
  * Anything else (HLS lists, local files) keeps the direct address.
  */
 @OptIn(UnstableApi::class)
 object ExternalBridge {
     private class Session(
         val token: String, val title: String, val live: Boolean, val ext: String,
-        val downloadId: String?, val relay: LiveRelay?,
+        val downloadId: String?, val relay: LiveRelay?, val liveBufId: String? = null,
     )
 
     private val main = Handler(Looper.getMainLooper())
@@ -66,6 +69,8 @@ object ExternalBridge {
         Thread({
             var result: Uri? = null
             var mime = "video/*"
+            var startedBuf: String? = null
+            var liveBuf: String? = null
             try {
                 stop(app)
                 val st = app.storage
@@ -74,15 +79,32 @@ object ExternalBridge {
                     .lowercase().takeIf { it.length in 2..4 && it.all { ch -> ch.isLetterOrDigit() } } ?: "mp4"
                 var dlId: String? = null
                 var relay: LiveRelay? = null
-                if (live) {
+                if (live && !item.isHls && st.liveDiskBuffer && LiveBuffer.on(app)) {
+                    // 📼 The live engine saves the channel (one connection, kept as set in Settings › Live engine) and
+                    // the external player is fed from the saved parts. The buffer of the same channel is kept.
+                    val id = LiveBuffer.start(app, item) ?: throw IOException("the live buffer did not start")
+                    startedBuf = id
+                    val t0 = System.currentTimeMillis()
+                    while (true) {
+                        if (LiveBuffer.current?.id != id) throw IOException("the live buffer was stopped")
+                        val n = LiveBuffer.current?.let { readParts(it).first.size } ?: 0
+                        if (n >= 2) break
+                        if (System.currentTimeMillis() - t0 > 25_000) throw IOException("no video from the provider in 25 s")
+                        Thread.sleep(250)
+                    }
+                    liveBuf = id
+                    mime = "video/mp2t"
+                    log(app, item.title, "external player", "Live: Nova's live engine buffer feeds the player (first video after ${(System.currentTimeMillis() - t0) / 1000.0} s)")
+                } else if (live) {
                     // One connection: Nova's own live buffer for this channel gives way to the one that feeds the player.
                     runCatching { LiveBuffer.stop(app) }
                     val dir = File(app.cacheDir, "extbridge-live")
                     relay = LiveRelay(item.url, app.http, st.userAgent, dir, 300L shl 20).also {
                         it.maxSeconds = 600; it.balanced = false; it.catOn = CatWatch.on(app)
+                        it.onJoin = { txt -> runCatching { app.storage.addReconnect(item.title, "external player relay · $txt") } }
                     }
                     mime = "video/mp2t"
-                    log(app, item.title, "external player", "Live: Nova's live buffer feeds the player")
+                    log(app, item.title, "external player", "Live: Nova's live relay feeds the player")
                 } else {
                     // Nova's own film buffer closes first (one connection), then the film becomes a visible download.
                     try { Thread.sleep(1500) } catch (_: InterruptedException) {}
@@ -103,7 +125,7 @@ object ExternalBridge {
                     }
                     mime = mimeOf(ext)
                 }
-                val s = Session(UUID.randomUUID().toString().take(10), item.title, live, ext, dlId, relay)
+                val s = Session(UUID.randomUUID().toString().take(10), item.title, live, ext, dlId, relay, liveBuf)
                 session = s
                 lastActivity = System.currentTimeMillis()
                 requests = 0
@@ -115,6 +137,7 @@ object ExternalBridge {
                 android.util.Log.w("NovaBridge", "direct link used: ${t.message}")
                 log(app, item.title, "external player", "direct link used: ${t.message}")
                 stop(app)
+                if (startedBuf != null && LiveBuffer.playerHolds != startedBuf) runCatching { LiveBuffer.stop(app) }
             }
             main.post { done(result, mime) }
         }, "nova-bridge-prepare").start()
@@ -126,6 +149,9 @@ object ExternalBridge {
         runCatching { activeSock?.close() }
         activeSock = null
         runCatching { s?.relay?.close() }
+        // The live engine's saved channel goes too (unless Nova's own player is watching that same buffer).
+        val lb = s?.liveBufId
+        if (lb != null && LiveBuffer.current?.id == lb && LiveBuffer.playerHolds != lb) runCatching { LiveBuffer.stop(c) }
         if (s != null) runCatching { BridgeService.stop(c) }
     }
 
@@ -175,7 +201,8 @@ object ExternalBridge {
             active++; counted = true; requests++
             appCtx?.let { log(it, s.title, "external player asked", "${parts[0]} ${range ?: "whole"}") }
             lastActivity = System.currentTimeMillis()
-            if (s.live) serveLive(s, out, head) else serveFilm(s, out, range, head)
+            if (s.live && s.liveBufId != null) serveLiveEngine(s, out, head)
+            else if (s.live) serveLive(s, out, head) else serveFilm(s, out, range, head)
         } catch (_: IOException) {
         } catch (t: Throwable) {
             android.util.Log.w("NovaBridge", "request ended: $t")
@@ -243,6 +270,96 @@ object ExternalBridge {
             throw e
         } finally {
             runCatching { src.close() }
+        }
+    }
+
+    private class PartRef(val file: Int, val off: Long, val len: Long, val sec: Double)
+
+    /** The parts the live engine has saved so far (from its list) and how many of the oldest are already deleted. */
+    private fun readParts(b: LiveBuffer.Buf): Pair<List<PartRef>, Int> {
+        val f = HlsDownload.indexFile(b.path)
+        if (!f.exists()) return emptyList<PartRef>() to 0
+        val lines = runCatching { f.readLines() }.getOrDefault(emptyList())
+        var drop = 0
+        val parts = ArrayList<PartRef>(lines.size)
+        for (l in lines) {
+            if (l.startsWith("drop ")) { drop = l.substringAfter(' ').trim().toIntOrNull() ?: drop; continue }
+            if (l.startsWith("init")) continue
+            val f2 = l.trim().split(' ')
+            if (f2.size < 3) continue
+            val off = f2[0].toLongOrNull() ?: continue
+            val len = f2[1].toLongOrNull() ?: continue
+            val file = f2.drop(3).firstOrNull { it.startsWith("p") }?.drop(1)?.toIntOrNull() ?: 1
+            parts += PartRef(file, off, len, f2[2].toDoubleOrNull() ?: 0.0)
+        }
+        return parts to drop.coerceAtMost(parts.size)
+    }
+
+    /** Live from the live engine: the saved parts, starting about 4 s behind the newest, then each new part as it is saved. */
+    private fun serveLiveEngine(s: Session, out: java.io.OutputStream, head: Boolean) {
+        val app = appCtx ?: return
+        val id = s.liveBufId ?: return
+        val headers = "HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n".toByteArray()
+        if (head) { out.write(headers); out.flush(); return }
+        val t0 = System.currentTimeMillis()
+        var next = -1
+        var sent = 0L
+        var lastNewAt = t0
+        var why = "the player closed it"
+        var headersSent = false
+        val tmp = ByteArray(64 * 1024)
+        try {
+            while (true) {
+                val b = LiveBuffer.current
+                if (b == null || b.id != id) { why = "the live buffer was stopped"; break }
+                val (parts, drop) = readParts(b)
+                if (next < 0) {
+                    if (parts.size <= drop) {
+                        if (System.currentTimeMillis() - t0 > 20_000) { why = "no saved video yet after 20 s"; break }
+                        Thread.sleep(200); continue
+                    }
+                    var k = parts.size
+                    var sec = 0.0
+                    while (k > drop && sec < 4.0) { k--; sec += parts[k].sec }
+                    next = k
+                    log(app, s.title, "external player (live)", "feeding from part ${k + 1} of ${parts.size} (about ${"%.0f".format(sec)} s behind live)")
+                }
+                if (!headersSent) { out.write(headers); out.flush(); headersSent = true }
+                if (next < drop) next = drop // the oldest parts were deleted meanwhile
+                if (next < parts.size) {
+                    while (next < parts.size) {
+                        val p = parts[next]
+                        try {
+                            java.io.RandomAccessFile(File(LiveRec.partPath(b.path, p.file)), "r").use { r ->
+                                r.seek(p.off)
+                                var left = p.len
+                                while (left > 0) {
+                                    val n = r.read(tmp, 0, minOf(tmp.size.toLong(), left).toInt())
+                                    if (n <= 0) break
+                                    out.write(tmp, 0, n)
+                                    left -= n; sent += n
+                                }
+                            }
+                        } catch (e: java.io.FileNotFoundException) {
+                            // a deleted part (older than "Keep the last"): continue at the oldest one kept
+                            next = readParts(b).second.coerceAtLeast(next + 1)
+                            continue
+                        }
+                        next++
+                        lastNewAt = System.currentTimeMillis()
+                        lastActivity = lastNewAt
+                    }
+                    out.flush()
+                } else {
+                    if (System.currentTimeMillis() - lastNewAt > 60_000) { why = "no new video from the provider for 60 s"; break }
+                    lastActivity = System.currentTimeMillis()
+                    Thread.sleep(250)
+                }
+            }
+        } catch (e: IOException) {
+            why = "the player closed it (${e.message})"
+        } finally {
+            log(app, s.title, "external player (live)", "connection ended after ${(System.currentTimeMillis() - t0) / 1000} s, ${sent / 1024 / 1024} MB sent: $why")
         }
     }
 

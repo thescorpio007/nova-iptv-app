@@ -305,6 +305,19 @@ class Storage(context: Context) {
         healthLog = listOf(line) + healthLog
     }
 
+    /** Last 40 live reconnects, newest first ("time|channel|text"): shown in the report (the repeated-second check). */
+    var reconnectLog: List<String>
+        get() = prefs.getString("reconnect_log", null)?.let { raw ->
+            runCatching { JSONArray(raw).let { a -> (0 until a.length()).map { a.getString(it) } } }.getOrNull()
+        }.orEmpty()
+        set(value) = prefs.edit().putString("reconnect_log", JSONArray(value.take(40)).toString()).apply()
+
+    @Synchronized
+    fun addReconnect(channel: String, text: String) {
+        val time = java.text.SimpleDateFormat("dd/MM HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date())
+        reconnectLog = listOf("$time|$channel|$text") + reconnectLog
+    }
+
     /**
      * "Reset all settings to Nova defaults": every setting goes back to the built-in configuration.
      * Kept: servers, favorites, history, your order / hidden items, PIN, downloads, resume positions, drive names.
