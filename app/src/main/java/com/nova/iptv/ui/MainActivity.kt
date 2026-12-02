@@ -165,7 +165,7 @@ class MainActivity : ComponentActivity() {
                 if (miss.isNotEmpty() && !com.nova.iptv.data.Rights.snoozed(this@MainActivity) && !isFinishing) {
                     val dlg = android.app.AlertDialog.Builder(this@MainActivity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                         .setTitle("🔑 Nova needs ${miss.size} permission${if (miss.size > 1) "s" else ""}")
-                        .setMessage(miss.joinToString("\n") { "✕ " + it.title + " — " + it.why } + "\n\nSettings › Permissions & start-up lists them. (Remind me later in 10 s.)")
+                        .setMessage(miss.joinToString("\n") { "✕ " + it.title + " — " + it.why } + "\n\nSettings › Permissions & start-up lists them. (Closes in 10 s: remind me later.)")
                         .setPositiveButton("Open the list") { _, _ -> run { com.nova.iptv.ui.SettingsFold.open = "🔑 Permissions & start-up"; vm.setTab(com.nova.iptv.ui.Tab.SETTINGS) } }
                         .setNegativeButton("Remind me later") { _, _ -> com.nova.iptv.data.Rights.snooze(this@MainActivity) }
                         .setOnCancelListener { com.nova.iptv.data.Rights.snooze(this@MainActivity) }

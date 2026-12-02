@@ -57,7 +57,10 @@ object Rights {
 
     // "Remind me later" for the start-up reminder.
     private fun prefs(c: Context) = c.getSharedPreferences("rights", Context.MODE_PRIVATE)
-    fun snoozed(c: Context) = System.currentTimeMillis() < prefs(c).getLong("snooze_until", 0L)
+    /** "Don't remind me again": the start-up popup never shows (the list in Settings stays). */
+    fun never(c: Context) = prefs(c).getBoolean("never", false)
+    fun setNever(c: Context, v: Boolean) = prefs(c).edit().putBoolean("never", v).apply()
+    fun snoozed(c: Context) = never(c) || System.currentTimeMillis() < prefs(c).getLong("snooze_until", 0L)
     fun snooze(c: Context, days: Int = 3) = prefs(c).edit().putLong("snooze_until", System.currentTimeMillis() + days * 86_400_000L).apply()
 }
 
