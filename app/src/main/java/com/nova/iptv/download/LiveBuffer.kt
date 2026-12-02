@@ -47,6 +47,15 @@ object LiveBuffer {
     /** Download speed now and what the channel needs (bytes per second), for the green line. */
     @Volatile var arrivalBps = 0.0
     @Volatile var mediaBps = 0.0
+    /** 🚫 The provider answered HTTP 403 (refused): account, when, and in a row. Cleared when data flows again. */
+    @Volatile var refusedAccount: String? = null
+    @Volatile var refusedAt = 0L
+    @Volatile var refusedInRow = 0
+    @Volatile var refusedRetryAt = 0L
+    /** This account's server refused us in the last [withinMs] (and has not delivered since). */
+    fun refusedNow(accountId: String, withinMs: Long = 3 * 60_000L): Boolean =
+        refusedInRow > 0 && refusedAccount == accountId && accountId.isNotBlank() &&
+            android.os.SystemClock.elapsedRealtime() - refusedAt < withinMs
     /** Where you were (seconds since the channel's buffer started), kept while Nova is in the background. */
     private var resumeAbs = -1.0
     private var resumeUrl: String? = null
@@ -477,6 +486,13 @@ class LiveBufferService : Service() {
                     val c = app.http.newCall(Request.Builder().url(d.url).header("User-Agent", app.storage.userAgent).build())
                     call = c
                     c.execute().use { resp ->
+                        if (resp.code == 403) {
+                            LiveBuffer.refusedAccount = d.accountId
+                            LiveBuffer.refusedAt = SystemClock.elapsedRealtime()
+                            if (++LiveBuffer.refusedInRow == 1) runCatching {
+                                app.storage.addHealthEvent("${java.text.SimpleDateFormat("dd/MM HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date())}|${d.title}|provider refused the connection (HTTP 403) - waiting longer before trying again")
+                            }
+                        }
                         if (!resp.isSuccessful) throw IOException("Server returned HTTP ${resp.code}")
                         val input = (resp.body ?: throw IOException("Empty response")).byteStream()
                         val connAt = SystemClock.elapsedRealtime()
@@ -494,6 +510,10 @@ class LiveBufferService : Service() {
                                     connections++
                                     if (connections > 1 && lastDataAt > 0) Log.i("NovaTest", "LIVEBUF reconnected ${d.title}: gap ${(SystemClock.elapsedRealtime() - lastDataAt) / 1000} s")
                                     failures = 0
+                                    if (LiveBuffer.refusedInRow > 0) {
+                                        LiveBuffer.refusedInRow = 0
+                                        runCatching { app.storage.addHealthEvent("${java.text.SimpleDateFormat("dd/MM HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date())}|${d.title}|provider accepted the connection again") }
+                                    }
                                 }
                                 if (!aligned) {
                                     start.write(buf, 0, n)
@@ -526,7 +546,11 @@ class LiveBufferService : Service() {
                 }
                 if (!alive()) break
                 failures++
-                try { Thread.sleep(minOf(500L * failures, 4000L)) } catch (e: InterruptedException) { break }
+                // A refusal (403) is not a glitch: hammering the provider every few seconds keeps it refusing. 10 s, 20 s … up to 60 s.
+                val waitMs = if (LiveBuffer.refusedInRow > 0) minOf(10_000L * LiveBuffer.refusedInRow, 60_000L) else minOf(500L * failures, 4000L)
+                LiveBuffer.refusedRetryAt = SystemClock.elapsedRealtime() + waitMs
+                if (LiveBuffer.refusedInRow > 0) Log.i("NovaTest", "LIVEBUF ${d.title}: refused (403) x${LiveBuffer.refusedInRow}, next try in ${waitMs / 1000} s")
+                try { Thread.sleep(waitMs) } catch (e: InterruptedException) { break }
             }
         } catch (e: Exception) {
             Log.w("NovaTest", "LIVEBUF failed ${d.title}: ${e.message}")
