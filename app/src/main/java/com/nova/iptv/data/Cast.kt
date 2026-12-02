@@ -205,7 +205,7 @@ object Cast {
                         JSONObject().put("title", it.title).put("pos", it.pos).put("dur", it.dur).put("playing", it.playing)
                     } ?: JSONObject().put("idle", true)).also { j ->
                         dlUrl?.let { u -> com.nova.iptv.download.DownloadCenter.items.value.firstOrNull { it.url == u }?.let { d ->
-                            j.put("dl", if (d.totalBytes > 0) (d.doneBytes * 100 / d.totalBytes).toInt().coerceIn(0, 100) else 0).put("dlState", d.status.name)
+                            j.put("dl", if (d.totalBytes > 0) (d.doneBytes * 100 / d.totalBytes).toInt().coerceIn(0, 100) else 0).put("dlState", d.status.toString())
                         } }
                     }.toString()
                     else -> {
