@@ -32,8 +32,8 @@ jobs:
         env:
           TMDB_KEY: ${{ secrets.TMDB_KEY }}
         run: |
-          $ver = "2.0.${{ github.run_number }}"
-          $info = "2.0 (build ${{ github.run_number }})"
+          $ver = "4.0.${{ github.run_number }}"
+          $info = "4.0 (build ${{ github.run_number }})"
           $tmdb = ($env:TMDB_KEY -replace '[^A-Za-z0-9._-]', '')
           if ($tmdb) { Write-Host ("::notice title=TMDB key::built in ({0} characters)" -f $tmdb.Length) } else { Write-Host "::warning title=TMDB key::the TMDB_KEY secret is not set" }
           msbuild windows\NovaIPTV.sln -restore -m -nologo -v:minimal `
@@ -73,7 +73,7 @@ jobs:
           $stage = "dist\NovaIPTV"
           Copy-Item $env:OUT $stage -Recurse
           Set-Content "$stage\portable.txt" "This file makes Nova keep its settings in the 'data' folder next to Nova.exe (portable mode). Delete it to use your Windows user folder instead."
-          Compress-Archive -Path $stage -DestinationPath dist\NovaIPTV-Windows-2.0-build-${{ github.run_number }}-Portable.zip -CompressionLevel Optimal
+          Compress-Archive -Path $stage -DestinationPath dist\NovaIPTV-Windows-4.0-build-${{ github.run_number }}-Portable.zip -CompressionLevel Optimal
 
       - name: Start-up check (opens every tab once)
         run: |
@@ -105,7 +105,7 @@ jobs:
         run: |
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
-          & $iscc /Qp "/DAppVersion=2.0.${{ github.run_number }}" "/DBuildNo=${{ github.run_number }}" "/DSourceDir=$env:OUT" "/O$((Resolve-Path dist).Path)" windows\installer.iss
+          & $iscc /Qp "/DAppVersion=4.0.${{ github.run_number }}" "/DBuildNo=${{ github.run_number }}" "/DSourceDir=$env:OUT" "/O$((Resolve-Path dist).Path)" windows\installer.iss
           if ($LASTEXITCODE -ne 0) { exit 1 }
           Get-ChildItem dist | ForEach-Object { Write-Host ("::notice title=Output::{0} {1:N1} MB" -f $_.Name, ($_.Length / 1MB)) }
 
@@ -124,8 +124,8 @@ jobs:
         with:
           name: NovaIPTV-Windows
           path: |
-            dist/NovaIPTV-Windows-2.0-build-${{ github.run_number }}-Setup.exe
-            dist/NovaIPTV-Windows-2.0-build-${{ github.run_number }}-Portable.zip
+            dist/NovaIPTV-Windows-4.0-build-${{ github.run_number }}-Setup.exe
+            dist/NovaIPTV-Windows-4.0-build-${{ github.run_number }}-Portable.zip
           retention-days: 3
 
       - name: Checksums signed with Nova's key (Nova checks them before updating itself)
@@ -157,15 +157,15 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: windows-build-${{ github.run_number }}
-          name: Nova IPTV for Windows 2.0 (build ${{ github.run_number }})
+          name: Nova IPTV for Windows 4.0 (build ${{ github.run_number }})
           body: |
             32-bit Windows version (Windows 7 SP1 to Windows 11).
-            Version 2.0 (build ${{ github.run_number }}) · Designed by A.Hamrouni
+            Version 4.0 (build ${{ github.run_number }}) · Designed by A.Hamrouni
             - **...-Setup.exe**: installer with Start-menu and desktop shortcuts, and "Open with Nova" in the right-click menu of video files.
             - **...-Portable.zip**: unzip anywhere (even a USB stick) and run Nova.exe; settings stay in its data folder.
           files: |
-            dist/NovaIPTV-Windows-2.0-build-${{ github.run_number }}-Setup.exe
-            dist/NovaIPTV-Windows-2.0-build-${{ github.run_number }}-Portable.zip
+            dist/NovaIPTV-Windows-4.0-build-${{ github.run_number }}-Setup.exe
+            dist/NovaIPTV-Windows-4.0-build-${{ github.run_number }}-Portable.zip
             dist/SHA256SUMS.txt
             dist/SHA256SUMS.sig
           make_latest: false

@@ -795,7 +795,8 @@ namespace Nova.App
             Title(g, "About");
             _about = new TextBlock { Style = (Style)FindResource("Hint"), FontSize = 13.5, LineHeight = 22, TextWrapping = TextWrapping.Wrap };
             g.Children.Add(_about);
-            var upd = Hint(g, Updater.Status.Length > 0 ? Updater.Status : "Updates: checked once a day from GitHub (signature and SHA-256 verified before installing).");
+            var upd = Hint(g, Updater.Status.Length > 0 ? Updater.Status : "Updates: checked every hour from GitHub (signature and SHA-256 verified before installing).");
+            Check(g, "Include test builds (pre-releases): every new build reaches Nova at once", () => App.Store.Settings.UpdateTest, v => Change(s => s.UpdateTest = v));
             Buttons(g, Btn("⬆ Check for updates", async () =>
             {
                 upd.Text = "Checking GitHub…";
@@ -813,7 +814,7 @@ namespace Nova.App
                 var summary = "buffer " + (s.UseDiskBuffer ? "disk " + s.LiveDiskMinutes + " min" : "memory") + ", cushion " + s.CushionSeconds + " s (" + s.LiveStart + "), grow " +
                               s.LiveGrowTarget + " s, watchdog " + s.WatchdogMode + ", skip " + (s.AutoSkip ? "after " + s.DeadSeconds + " s" : "off") + ", slow line " + s.LiveSlowAction +
                               ", format " + s.LiveFormat + ", decoding " + (s.HardwareDecoding ? "graphics card" : "processor") + ", read-ahead " + s.FilmBufferMb + " MB";
-                var text = App.Report.Report(days, Brand.Version, summary, App.Store.State.HealthLog);
+                var text = App.Report.Report(days, Brand.Version, summary, App.Store.State.HealthLog, NovaRecord.Reconnects(), NovaRecord.Where());
                 var path = App.Report.SaveReport(text);
                 try { Process.Start("notepad.exe", "\"" + path + "\""); } catch { }
                 App.Home.Toast("Report saved: " + path);

@@ -8,13 +8,13 @@ The Windows version of Nova IPTV. It runs on every PC from **Windows 7 SP1 to Wi
 GitHub builds it automatically whenever something in `windows/` changes.
 Open the repository's **Releases** page and take the newest **"Nova IPTV for Windows"** release:
 
-- **NovaIPTV-Windows-2.0-build-N-Setup.exe** — installer with Start-menu and desktop shortcuts,
+- **NovaIPTV-Windows-4.0-build-N-Setup.exe** — installer with Start-menu and desktop shortcuts,
   and (optional) "Open with Nova" in the right-click menu of video files. Your default player stays.
   On old PCs without .NET Framework 4.8 it installs it first (needs internet).
-- **NovaIPTV-Windows-2.0-build-N-Portable.zip** — unzip anywhere (even a USB stick) and run `Nova.exe`.
+- **NovaIPTV-Windows-4.0-build-N-Portable.zip** — unzip anywhere (even a USB stick) and run `Nova.exe`.
   Settings stay in the `data` folder next to it.
 
-Every build has its own number: the version shows as **2.0 (build N)** in Settings › About and on the welcome screen.
+Every build has its own number: the version shows as **4.0 (build N)** in Settings › About and on the welcome screen.
 
 ## Phase 1 features
 
@@ -89,6 +89,22 @@ Every build has its own number: the version shows as **2.0 (build N)** in Settin
 - **Last problem**: playback report (today / 3 / 7 days, no logins) and why Nova closed, in `Downloads\NovaIPTV\Logs`.
 - **Settings in 7 groups** like the box (two columns on a wide window), and **Reset all settings to Nova defaults**.
 - Double click on a group or channel asks "Hide …?" (No first, No by itself after 10 s). The 🆕 Recently added group was removed.
+
+## December 2026 upgrades from the Android app (4.0)
+
+- **No repeated second on live reconnect**: when the provider cuts the line and Nova joins again, the new data is compared with the video
+  already saved and the repeated part is left out (exact, byte for byte). Reconnects that don't overlap are stored as they come.
+  Every reconnect is listed in the playback report (**LIVE RECONNECTS**): how long the line lasted, the gap, and what was left out.
+- **7-day record**: a text file a day in `Downloads\NovaIPTV\Logs\Live` (`nova-2026-12-02.log`), updated every second, kept 7 days —
+  what played, problems, reconnects, external players, recordings, and Nova's detailed lines. Copy it any time (Explorer or the network).
+- **External players get live TV through Nova**: VLC, MPC-HC, PotPlayer… receive the channel from Nova's own address (one provider
+  connection, the same buffer as Nova's player), not the provider's link. Nova frees the channel 20 s after the player closes;
+  start, connection and close are in the report and the record.
+- **Recording**: while you watch, ● Record starts a few seconds before the picture on screen (the video already saved is copied first);
+  one recording file is limited to 4 GB (`RecordFileMb` in settings), then it continues in "part 2", "part 3"…
+- **Updates**: checked every hour, test builds (GitHub pre-releases) included — Settings › About has the switch. New builds are verified
+  (signed checksums, SHA-256) and offered at once.
+- Version name is now **4.0 (build N)**, like the Android app.
 
 ## Keys
 

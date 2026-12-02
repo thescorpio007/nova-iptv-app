@@ -731,8 +731,14 @@ namespace Nova.Core.Streaming
             var path = Path.Combine(folder, name + " " + DateTime.Now.ToString("yyyy-MM-dd HH-mm", CultureInfo.InvariantCulture) + ".ts");
             var n = 2;
             while (File.Exists(path)) path = Path.Combine(folder, name + " " + DateTime.Now.ToString("yyyy-MM-dd HH-mm", CultureInfo.InvariantCulture) + " (" + n++ + ").ts");
-            var lease = _hub.OpenLive(ch.Key, url);
-            lease.Relay.StartRecording(path);
+            var lease = _hub.OpenLive(ch.Key, url, null, 0, ch.Name);
+            var relay = lease.Relay;
+            relay.RecordMaxBytes = Math.Max(0, _settings().RecordFileMb) * 1024L * 1024L;
+            // Watching: the recording starts a few seconds before the picture on screen (video already saved is copied first).
+            long from = -1;
+            if (relay.Readers > 0 && relay.ReaderPosition >= 0 && relay.BytesPerSecond > 0)
+                from = relay.AlignTs(Math.Max(relay.Start, relay.ReaderPosition - (long)(relay.BytesPerSecond * 5)));
+            relay.StartRecording(path, from);
             var item = _downloads.AddRecording(ch.Name, path, ch.AccountId, ch.Icon);
             lock (_lock) _recs[ch.Key] = new Rec { Lease = lease, Name = ch.Name, ItemId = item.Id };
             Raise();

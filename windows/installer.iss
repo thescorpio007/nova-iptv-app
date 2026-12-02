@@ -17,14 +17,14 @@
 AppId={{6F2C8B54-4E1A-4C7B-9C3D-2A9E5B1F0A11}
 AppName=Nova IPTV
 AppVersion={#AppVersion}
-AppVerName=Nova IPTV 2.0 (build {#BuildNo})
+AppVerName=Nova IPTV 4.0 (build {#BuildNo})
 VersionInfoVersion={#AppVersion}
 AppPublisher=A.Hamrouni
 AppCopyright=Designed by A.Hamrouni
 DefaultDirName={autopf}\Nova IPTV
 DefaultGroupName=Nova IPTV
 DisableProgramGroupPage=yes
-OutputBaseFilename=NovaIPTV-Windows-2.0-build-{#BuildNo}-Setup
+OutputBaseFilename=NovaIPTV-Windows-4.0-build-{#BuildNo}-Setup
 SetupIconFile=Nova.App\Assets\nova.ico
 UninstallDisplayIcon={app}\Nova.exe
 Compression=lzma2/max

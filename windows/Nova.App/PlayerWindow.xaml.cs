@@ -120,7 +120,7 @@ namespace Nova.App
             if (external != null)
             {
                 if (item.Recent != null) App.Store.AddRecent(item.Recent);
-                if (ExternalPlayers.Launch(external, item.LocalPath ?? item.Url, item.Title, item.Headers)) return Task.FromResult(index);
+                if (ExternalPlayers.LaunchItem(external, item, ExternalPlayers.OpenBridge(item))) return Task.FromResult(index);
                 App.Home.Toast("The external player couldn't start — playing in Nova instead.");
             }
             if (App.Vlc == null) { App.Home.Toast("The video engine (VLC) didn't start, so videos can't play."); return Task.FromResult(-1); }
@@ -240,7 +240,7 @@ namespace Nova.App
                 {
                     if (_live == null)
                     {
-                        _live = App.Hub.OpenLive(item.LiveId, item.Url, item.Headers, StartTimeoutSeconds(item));
+                        _live = App.Hub.OpenLive(item.LiveId, item.Url, item.Headers, StartTimeoutSeconds(item), item.Title);
                         _live.Relay.Changed += OnRelayChanged;
                         _live.Relay.Dead += OnRelayDead;
                     }
@@ -905,7 +905,9 @@ namespace Nova.App
             var url = item.LocalPath ?? item.Url;
             SaveResume();
             if (message != null) App.Home.Toast(message);
-            _afterClose = () => ExternalPlayers.Launch(player, url, item.Title, item.Headers);
+            // Live: the channel is held through Nova's own buffer before the player closes, so the external program gets the video from Nova.
+            var bridge = ExternalPlayers.OpenBridge(item);
+            _afterClose = () => ExternalPlayers.LaunchItem(player, item, bridge);
             Close();
         }
 
@@ -1703,6 +1705,7 @@ namespace Nova.App
             {
                 var log = App.Store.State.HealthLog;
                 log.Insert(0, DateTime.Now.ToString("dd/MM HH:mm") + "|" + item.Title + "|" + problem + "|" + action);
+                NovaRecord.Event("HEALTH", item.Title + " " + problem + " → " + action);
                 if (log.Count > 50) log.RemoveRange(50, log.Count - 50);
                 App.Store.SaveState();
             }
@@ -2045,7 +2048,8 @@ namespace Nova.App
                 LogHealth(item, why, "opened in " + name);
                 var url = item.LocalPath ?? item.Url;
                 SaveResume();
-                _afterClose = () => ExternalPlayers.Launch(player, url, item.Title, item.Headers);
+                var bridge = ExternalPlayers.OpenBridge(item);
+                _afterClose = () => ExternalPlayers.LaunchItem(player, item, bridge);
                 Close();
             }
             else if (i == 2) Step(1);

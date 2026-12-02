@@ -132,6 +132,12 @@ namespace Nova.Core
         public string SortMovie { get; set; } = "rating";
         public string SortSeries { get; set; } = "custom";
 
+        // ---- recordings and updates
+        /// <summary>Largest size of one recording file in MB (1024 / 2048 / 4096 / 8192); a new file starts when it is full. 0 = no limit.</summary>
+        public int RecordFileMb { get; set; } = 4096;
+        /// <summary>Updates from the app include test builds (GitHub pre-releases), so every new build reaches Nova at once.</summary>
+        public bool UpdateTest { get; set; } = true;
+
         // ---- start-up and VPN
         /// <summary>Start the last channel or video you watched when Nova opens.</summary>
         public bool AutoPlayLast { get; set; }

@@ -45,7 +45,35 @@ namespace Nova.Core.Streaming
         private double _bps;
         private long _lastReaderPos = -1;
 
+        // Exact join of a reconnected connection (no repeated second) and the log of reconnects
+        private readonly TsSplice _splice;
+        private bool _aligned, _passthrough;
+        private readonly byte[] _head = new byte[4096];
+        private int _headLen;
+        private DateTime _connStart = DateTime.MinValue, _prevEnd = DateTime.MinValue;
+        private double _prevLasted = -1, _gap = -1;
+
+        // Players reading this channel from Nova's local address, and recording
+        private int _readers, _externalReaders;
+        private DateTime _lastExternalGone = DateTime.MinValue;
+        private bool _recCatchUp;
+        private long _recPos, _recFileBytes;
+        private int _recPart = 1;
+        private string _recBase;
+
         public string Key { get; private set; }
+        /// <summary>Channel name for the report and the 7-day record (the key if not given).</summary>
+        public string Title { get; set; }
+        /// <summary>Largest size of one recording file in bytes; a new file (part 2, 3…) starts when it is full. 0 = no limit.</summary>
+        public long RecordMaxBytes { get; set; }
+        /// <summary>Reconnects joined so far / joined exactly (nothing repeated, nothing missing).</summary>
+        public int Joins { get { return _splice.Joins; } }
+        public int ExactJoins { get { return _splice.SeamlessJoins; } }
+        /// <summary>Players reading right now (any), and external programs (VLC…) reading through Nova.</summary>
+        public int Readers { get { return Thread.VolatileRead(ref _readers); } }
+        public int ExternalReaders { get { return Thread.VolatileRead(ref _externalReaders); } }
+        /// <summary>When the last external player stopped reading (MinValue = never).</summary>
+        public DateTime LastExternalGone { get { return _lastExternalGone; } }
         /// <summary>Length of the disk buffer in seconds (5 / 10 / 15 min); the size limit stays a safety net. 0 = size only.</summary>
         public int MaxSeconds { get; set; }
         public string Url { get { return _url; } }
@@ -75,6 +103,45 @@ namespace Nova.Core.Streaming
             _maxBytes = Math.Max(SegmentSize * 3, maxBytes);
             _stallMs = Math.Max(3, stallSeconds) * 1000;
             _deadMs = Math.Max(5, deadSeconds) * 1000;
+            _splice = new TsSplice(new SpliceOut(this));
+        }
+
+        /// <summary>The joiner stores through Append and reports each join.</summary>
+        private sealed class SpliceOut : TsSplice.IOut
+        {
+            private readonly LiveRelay _r;
+            public SpliceOut(LiveRelay r) { _r = r; }
+            public void Packets(byte[] b, int from, int len) { _r.Append(b, from, len); }
+            public void Joined(bool seamless, long droppedBytes, string note) { _r.OnJoined(seamless, droppedBytes, note); }
+        }
+
+        private void OnJoined(bool seamless, long droppedBytes, string note)
+        {
+            if (note == "first connection") return;
+            var text = _prevLasted >= 0 ? "previous connection lasted " + Math.Round(_prevLasted) + " s · gap " + Math.Round(_gap) + " s · " : "";
+            if (seamless)
+            {
+                double bps; lock (_lock) bps = _bps;
+                var sec = bps > 0 ? droppedBytes / bps : 0;
+                text += "✔ joined exactly: " + droppedBytes / 1024 + " KB (≈ " + sec.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " s) repeated video left out";
+            }
+            else text += "joined as it came: " + note;
+            NovaRecord.Reconnect(string.IsNullOrEmpty(Title) ? Key : Title, "live relay · " + text);
+        }
+
+        /// <summary>A player (this PC's own address) started / stopped reading the channel.</summary>
+        internal void ReaderOpened(bool external, string agent)
+        {
+            Interlocked.Increment(ref _readers);
+            if (external) Interlocked.Increment(ref _externalReaders);
+            NovaRecord.Detail("SERVE", (string.IsNullOrEmpty(Title) ? Key : Title) + " player connected" + (external ? " (external)" : "") + " · " + (agent ?? ""));
+        }
+
+        internal void ReaderClosed(bool external, double seconds, long bytes)
+        {
+            Interlocked.Decrement(ref _readers);
+            if (external) { Interlocked.Decrement(ref _externalReaders); _lastExternalGone = DateTime.UtcNow; }
+            NovaRecord.Detail("SERVE", (string.IsNullOrEmpty(Title) ? Key : Title) + " player" + (external ? " (external)" : "") + " closed after " + Math.Round(seconds) + " s, " + bytes / 1048576 + " MB sent");
         }
 
         public void Begin()
@@ -110,6 +177,9 @@ namespace Nova.Core.Streaming
             while (!_stopped)
             {
                 var gotData = false;
+                FlushHead();
+                _splice.End(); // packets of the previous connection still waiting for a match are stored as they are
+                _aligned = false; _passthrough = false; _headLen = 0;
                 try
                 {
                     var resp = HttpPolicy.Open(_url, -1, 12000, _stallMs, Headers);
@@ -132,10 +202,12 @@ namespace Nova.Core.Streaming
                             gotData = true;
                             backoff = 1000;
                             if (_firstData == DateTime.MinValue) _firstData = DateTime.UtcNow;
+                            _connStart = DateTime.UtcNow;
+                            _gap = _prevEnd == DateTime.MinValue ? -1 : (_connStart - _prevEnd).TotalSeconds;
                             Attempt = 0;
                             SetState(RelayState.Playing, null);
                         }
-                        Append(buf, n);
+                        Feed(buf, n);
                         rateBytes += n;
                         var secs = (DateTime.UtcNow - rateStart).TotalSeconds;
                         if (secs >= 4)
@@ -162,9 +234,54 @@ namespace Nova.Core.Streaming
                 finally
                 {
                     lock (_lock) _current = null;
+                    if (gotData && _connStart != DateTime.MinValue)
+                    {
+                        _prevEnd = DateTime.UtcNow;
+                        _prevLasted = (_prevEnd - _connStart).TotalSeconds;
+                    }
                 }
             }
+            FlushHead();
             SetState(RelayState.Stopped, null);
+        }
+
+        /// <summary>
+        /// A connection's data: whole packets only, from the first real packet start on, with the part that repeats what is
+        /// already stored left out (exact join). Anything that is not MPEG-TS is stored as it comes.
+        /// </summary>
+        private void Feed(byte[] buf, int n)
+        {
+            if (_passthrough) { Append(buf, 0, n); return; }
+            if (_aligned) { _splice.Feed(buf, 0, n); return; }
+            var take = Math.Min(n, _head.Length - _headLen);
+            Buffer.BlockCopy(buf, 0, _head, _headLen, take);
+            _headLen += take;
+            var start = -1;
+            for (var i = 0; i + 376 < _headLen; i++)
+                if (_head[i] == 0x47 && _head[i + 188] == 0x47 && _head[i + 376] == 0x47) { start = i; break; }
+            if (start >= 0)
+            {
+                _aligned = true;
+                _splice.Begin();
+                _splice.Feed(_head, start, _headLen - start);
+                _headLen = 0;
+                if (take < n) _splice.Feed(buf, take, n - take);
+                return;
+            }
+            if (_headLen >= _head.Length)
+            {
+                // Not MPEG-TS (a playlist, another container): stored as it comes.
+                _passthrough = true;
+                Append(_head, 0, _headLen); _headLen = 0;
+                if (take < n) Append(buf, take, n - take);
+            }
+        }
+
+        /// <summary>A connection that ended before its first packet start was found: what it sent is stored as it is.</summary>
+        private void FlushHead()
+        {
+            if (!_aligned && !_passthrough && _headLen > 0) { Append(_head, 0, _headLen); }
+            _headLen = 0;
         }
 
         /// <summary>A short reason for the screen.</summary>
@@ -226,7 +343,7 @@ namespace Nova.Core.Streaming
             if (h != null) try { h(this); } catch { }
         }
 
-        private void Append(byte[] buf, int n)
+        private void Append(byte[] buf, int from, int n)
         {
             lock (_lock)
             {
@@ -242,15 +359,15 @@ namespace Nova.Core.Streaming
                         _segments.Add(seg);
                     }
                     var take = (int)Math.Min(n - off, SegmentSize - seg.Length);
-                    _writer.Write(buf, off, take);
+                    _writer.Write(buf, from + off, take);
                     seg.Length += take;
                     _end += take;
                     off += take;
                 }
                 _writer.Flush();
-                if (_recorder != null)
+                if (_recorder != null && !_recCatchUp)
                 {
-                    try { _recorder.Write(buf, 0, n); RecordedBytes += n; }
+                    try { WriteRec(buf, from, n); }
                     catch { StopRecordingLocked(); }
                 }
                 // Length limit (minutes, by the channel's speed) and size limit: drop the oldest files (never the one being written).
@@ -369,19 +486,96 @@ namespace Nova.Core.Streaming
 
         // ------------------------------------------------------------------ recording
 
-        /// <summary>Starts saving the channel from now on to path (.ts). Uses the same connection.</summary>
-        public void StartRecording(string path)
+        /// <summary>
+        /// Starts saving the channel to path (.ts). Uses the same connection. fromOffset = a stream offset inside the disk buffer
+        /// to start from (the video already saved is copied first, then the recording follows live); -1 = from now on.
+        /// </summary>
+        public void StartRecording(string path, long fromOffset = -1)
         {
+            var catchUp = false;
             lock (_lock)
             {
                 if (_recorder != null) return;
                 Directory.CreateDirectory(Path.GetDirectoryName(path));
                 _recorder = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.Read, 256 * 1024);
                 RecordingPath = path;
+                _recBase = path; _recPart = 1; _recFileBytes = 0;
                 RecordingSince = DateTime.Now;
                 RecordedBytes = 0;
+                if (fromOffset >= 0 && fromOffset < _end)
+                {
+                    _recCatchUp = true; catchUp = true;
+                    _recPos = Math.Max(_start, fromOffset);
+                }
             }
+            NovaRecord.Event("RECORD", (string.IsNullOrEmpty(Title) ? Key : Title) + " recording started" + (catchUp ? " from the saved video" : "") + " → " + path);
+            if (catchUp) new Thread(CatchUp) { IsBackground = true, Name = "Nova rec catch-up" }.Start();
             var h = Changed; if (h != null) try { h(this); } catch { }
+        }
+
+        /// <summary>Copies the video already on disk into the recording, until it meets the live data.</summary>
+        private void CatchUp()
+        {
+            var buf = new byte[188 * 1024];
+            long first;
+            lock (_lock) first = _recPos;
+            first = AlignTs(first); // reads the file outside the lock; the buffer is only appended to
+            lock (_lock) _recPos = first;
+            while (!_stopped)
+            {
+                long pos;
+                lock (_lock)
+                {
+                    if (_recorder == null || _recPos >= _end) { _recCatchUp = false; return; }
+                    if (_recPos < _start) _recPos = _start;
+                    pos = _recPos;
+                }
+                var n = ReadAt(pos, buf, 0, buf.Length);
+                if (n <= 0) { Thread.Sleep(20); continue; }
+                lock (_lock)
+                {
+                    if (_recorder == null) { _recCatchUp = false; return; }
+                    try { WriteRec(buf, 0, n); }
+                    catch { StopRecordingLocked(); _recCatchUp = false; return; }
+                    _recPos = pos + n;
+                    if (_recPos >= _end) { _recCatchUp = false; return; }
+                }
+            }
+            lock (_lock) _recCatchUp = false;
+        }
+
+        /// <summary>Writes to the recording; a new file (part 2, 3…) starts at a packet boundary when the size limit is reached.</summary>
+        private void WriteRec(byte[] b, int off, int n)
+        {
+            while (n > 0)
+            {
+                if (RecordMaxBytes > 0 && _recFileBytes >= RecordMaxBytes)
+                {
+                    var toBoundary = (int)((188 - _recFileBytes % 188) % 188);
+                    if (toBoundary > 0)
+                    {
+                        var t = Math.Min(toBoundary, n);
+                        _recorder.Write(b, off, t);
+                        _recFileBytes += t; RecordedBytes += t; off += t; n -= t;
+                        if (n == 0) return;
+                    }
+                    RollRecording();
+                }
+                var room = RecordMaxBytes > 0 ? (int)Math.Min(n, Math.Max(1L, RecordMaxBytes - _recFileBytes)) : n;
+                _recorder.Write(b, off, room);
+                _recFileBytes += room; RecordedBytes += room; off += room; n -= room;
+            }
+        }
+
+        private void RollRecording()
+        {
+            try { _recorder.Flush(); _recorder.Dispose(); } catch { }
+            _recPart++;
+            var dir = Path.GetDirectoryName(_recBase);
+            var next = Path.Combine(dir, Path.GetFileNameWithoutExtension(_recBase) + " part " + _recPart + Path.GetExtension(_recBase));
+            _recorder = new FileStream(next, FileMode.Create, FileAccess.Write, FileShare.Read, 256 * 1024);
+            _recFileBytes = 0;
+            NovaRecord.Event("RECORD", (string.IsNullOrEmpty(Title) ? Key : Title) + " recording file full: part " + _recPart + " → " + next);
         }
 
         public void StopRecording()
@@ -395,6 +589,7 @@ namespace Nova.Core.Streaming
             if (_recorder == null) return;
             try { _recorder.Flush(); _recorder.Dispose(); } catch { }
             _recorder = null;
+            _recCatchUp = false;
             RecordingPath = null;
         }
 

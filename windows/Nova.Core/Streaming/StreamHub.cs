@@ -22,6 +22,9 @@ namespace Nova.Core.Streaming
 
         internal LiveLease(StreamHub hub, LiveRelay relay, string url) { _hub = hub; Relay = relay; Url = url; }
 
+        /// <summary>Address for a program outside Nova (VLC…): the same video, counted apart so it can be freed soon after it closes.</summary>
+        public string ExternalUrl { get { return Url + "?ext=1"; } }
+
         /// <summary>Address that starts at a given stream offset (rewind / back to live).</summary>
         public string UrlAt(long offset) { return Url + "?at=" + offset.ToString(CultureInfo.InvariantCulture); }
 
@@ -104,7 +107,7 @@ namespace Nova.Core.Streaming
         // ------------------------------------------------------------------ live
 
         /// <summary>Starts (or joins) the download of a live channel.</summary>
-        public LiveLease OpenLive(string key, string url, Dictionary<string, string> headers = null, int deadSeconds = 0)
+        public LiveLease OpenLive(string key, string url, Dictionary<string, string> headers = null, int deadSeconds = 0, string title = null)
         {
             var s = _settings();
             LiveRelay relay;
@@ -114,12 +117,13 @@ namespace Nova.Core.Streaming
                 {
                     var folder = Path.Combine(LiveFolder, Guid.NewGuid().ToString("N").Substring(0, 10));
                     relay = new LiveRelay(key, url, () => _settings().UserAgent, folder,
-                        (long)Math.Max(100, s.LiveBufferMb) * 1024 * 1024, s.StallSeconds, deadSeconds > 0 ? deadSeconds : s.DeadSeconds) { Headers = headers, MaxSeconds = Math.Max(0, s.LiveDiskMinutes) * 60 };
+                        (long)Math.Max(100, s.LiveBufferMb) * 1024 * 1024, s.StallSeconds, deadSeconds > 0 ? deadSeconds : s.DeadSeconds) { Headers = headers, Title = title, MaxSeconds = Math.Max(0, s.LiveDiskMinutes) * 60 };
                     _live[key] = relay;
                     _liveRefs[relay] = 0;
                     _routes["live/" + Id(key)] = relay;
                     relay.Begin();
                 }
+                else if (!string.IsNullOrEmpty(title) && string.IsNullOrEmpty(relay.Title)) relay.Title = title;
                 _liveRefs[relay] = _liveRefs[relay] + 1;
             }
             Raise();
@@ -346,9 +350,12 @@ namespace Nova.Core.Streaming
                     var query = "";
                     var q = target.IndexOf('?');
                     if (q >= 0) { query = target.Substring(q + 1); target = target.Substring(0, q); }
-                    string range = null;
+                    string range = null, agent = null;
                     foreach (var h in head.Skip(1))
+                    {
                         if (h.StartsWith("Range:", StringComparison.OrdinalIgnoreCase)) range = h.Substring(6).Trim();
+                        else if (h.StartsWith("User-Agent:", StringComparison.OrdinalIgnoreCase)) agent = h.Substring(11).Trim();
+                    }
 
                     var parts = target.Trim('/').Split('/');
                     object route = null;
@@ -361,7 +368,7 @@ namespace Nova.Core.Streaming
                     }
                     Func<bool> gone = () => _stopped || ClientGone(client);
                     var relay = route as LiveRelay;
-                    if (relay != null) { ServeLive(s, method, query, relay, gone); return; }
+                    if (relay != null) { ServeLive(s, method, query, relay, gone, agent); return; }
                     var hra = route as HlsServe;
                     if (hra != null) { ServeHlsPart(s, method, parts, hra.Hls, gone); return; }
                     var grow = route as IGrowingSource;
@@ -413,7 +420,7 @@ namespace Nova.Core.Streaming
             s.Flush();
         }
 
-        private void ServeLive(NetworkStream s, string method, string query, LiveRelay relay, Func<bool> gone)
+        private void ServeLive(NetworkStream s, string method, string query, LiveRelay relay, Func<bool> gone, string agent)
         {
             Send(s, "HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n");
             if (method == "HEAD") return;
@@ -433,12 +440,25 @@ namespace Nova.Core.Streaming
                 relay.WaitForCushion(cushion, (cushion + 30) * 1000, gone);
                 pos = relay.LiveStartOffset(cushion);
             }
+            // A program outside Nova (VLC…) reads through "?ext=1": counted apart, so Nova can free the channel soon after it closes.
+            var external = ParseQuery(query, "ext") != null;
             var buf = new byte[64 * 1024];
-            while (!gone())
+            var opened = DateTime.UtcNow;
+            long sent = 0;
+            relay.ReaderOpened(external, agent);
+            try
             {
-                var n = relay.Read(ref pos, buf, 0, buf.Length, gone);
-                if (n <= 0) break;
-                s.Write(buf, 0, n);
+                while (!gone())
+                {
+                    var n = relay.Read(ref pos, buf, 0, buf.Length, gone);
+                    if (n <= 0) break;
+                    s.Write(buf, 0, n);
+                    sent += n;
+                }
+            }
+            finally
+            {
+                relay.ReaderClosed(external, (DateTime.UtcNow - opened).TotalSeconds, sent);
             }
         }
 

@@ -77,6 +77,8 @@ namespace Nova.Core
                 ["cmin"] = s.CushionMin == int.MaxValue ? -1 : s.CushionMin, ["rb"] = s.Rebuffers, ["rbms"] = s.RebufferMs,
                 ["act"] = string.Join(" · ", s.Actions), ["res"] = s.Result, ["note"] = s.Note,
             };
+            NovaRecord.Event("PLAYED", s.Result + " " + s.Title + " · " + s.Server + " · " + s.Kind + " · start " + (s.StartMs < 0 ? "never" : s.StartMs + " ms") +
+                " · watched " + dur / 1000 + " s · rebuffers " + s.Rebuffers + " (" + s.RebufferMs / 1000 + " s)" + (s.Note.Length > 0 ? " · " + s.Note : ""));
             try
             {
                 lock (_lock)
@@ -149,13 +151,14 @@ namespace Nova.Core
         }
 
         /// <summary>The full text report (period: 1 = today, 3 or 7 days).</summary>
-        public string Report(int days, string version, string settings, IEnumerable<string> watchdog)
+        public string Report(int days, string version, string settings, IEnumerable<string> watchdog, IEnumerable<string> reconnects = null, string record = null)
         {
             var r = Records(days);
             var sb = new StringBuilder();
             sb.AppendLine("NOVA IPTV PLAYBACK REPORT · " + (days <= 1 ? "today" : "last " + days + " days") + " · made " + DateTime.Now.ToString("dd/MM/yyyy HH:mm"));
             sb.AppendLine("Nova " + version + " · Windows " + Environment.OSVersion.Version + (Environment.Is64BitOperatingSystem ? " 64-bit" : " 32-bit"));
             sb.AppendLine("Settings: " + settings);
+            if (!string.IsNullOrEmpty(record)) sb.AppendLine("Record  : " + record);
             sb.AppendLine("──────────────── SUMMARY ────────────────");
             if (r.Count == 0) sb.AppendLine("Nothing played in this period.");
             else
@@ -207,6 +210,10 @@ namespace Nova.Core
             var health = (watchdog ?? Enumerable.Empty<string>()).Take(80).ToList();
             if (health.Count == 0) sb.AppendLine("none");
             foreach (var h in health) sb.AppendLine(h.Replace('|', ' '));
+            sb.AppendLine("──────────────── LIVE RECONNECTS (provider cut the line, Nova joined again) ──");
+            var joins = (reconnects ?? Enumerable.Empty<string>()).Take(40).ToList();
+            if (joins.Count == 0) sb.AppendLine("none");
+            foreach (var j in joins) sb.AppendLine(j);
             sb.AppendLine("──────────────── APP ────────────────────");
             var problems = ProblemFiles(days);
             if (problems.Count == 0) sb.AppendLine("No crash or forced close in this period.");
@@ -260,6 +267,7 @@ namespace Nova.Core
             try
             {
                 var full = "Nova IPTV " + version + " · " + DateTime.Now.ToString("dd/MM/yyyy HH:mm:ss") + "\n" + text;
+                NovaRecord.Event("PROBLEM", full.Length > 600 ? full.Substring(0, 600) : full);
                 var dir = LogsFolder();
                 if (dir == null) return;
                 Directory.CreateDirectory(dir);

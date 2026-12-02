@@ -76,6 +76,7 @@ namespace Nova.Core.Tests
             Run("Filter and lists backups (box keys)", FilterBackupTests);
             Run("Search index file (.novaindex)", IndexFileTests);
             Run("Playback report", ReportTests);
+            RunSpliceTests();
             RunStreamingTests();
             Console.WriteLine();
             Console.WriteLine("Passed: " + _passed + "   Failed: " + _failed);

@@ -16,7 +16,7 @@ namespace Nova.App
     /// Updates from GitHub Releases (tags windows-build-N). Before anything runs:
     ///  1. SHA256SUMS.txt must carry a valid signature (SHA256SUMS.sig) made with Nova's own signing key (the Android key, built in here),
     ///  2. the downloaded Setup.exe (or Portable.zip) must match its SHA-256 line.
-    /// Checked once a day and from Settings › Check for updates; the user clicks once to install.
+    /// Checked every hour (test builds included unless switched off) and from Settings › Check for updates; the user clicks once to install.
     /// </summary>
     public static class Updater
     {
@@ -48,7 +48,7 @@ namespace Nova.App
 
         private static string Done(string s) { var o = Load(); o["status"] = s; Save(o); return s; }
 
-        public static bool Due { get { return DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - ((long?)Load()["lastCheck"] ?? 0) > 24L * 3600 * 1000; } }
+        public static bool Due { get { return DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - ((long?)Load()["lastCheck"] ?? 0) > 3600L * 1000; } }
 
         private static WebClient Client()
         {
@@ -77,7 +77,7 @@ namespace Nova.App
                     JObject best = null; int bestBuild = 0;
                     foreach (JObject r in JArray.Parse(json))
                     {
-                        if ((bool?)r["draft"] == true || (bool?)r["prerelease"] == true) continue;
+                        if ((bool?)r["draft"] == true || ((bool?)r["prerelease"] == true && !App.Store.Settings.UpdateTest)) continue;
                         var tag = (string)r["tag_name"] ?? "";
                         int b;
                         if (!tag.StartsWith(TagPrefix) || !int.TryParse(tag.Substring(TagPrefix.Length), out b)) continue;
@@ -170,7 +170,7 @@ namespace Nova.App
             {
                 if (Due) await Check();
                 Offer(w, false);
-                var t = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromHours(6) };
+                var t = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMinutes(10) };
                 t.Tick += async (s, e) => { if (Due) { await Check(); Offer(w, false); } };
                 t.Start();
             }

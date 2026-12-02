@@ -589,7 +589,7 @@ namespace Nova.App
                 {
                     if (_previewLease == null)
                     {
-                        _previewLease = App.Hub.OpenLive(ch.Key, App.Catalog.ChannelUrl(ch));
+                        _previewLease = App.Hub.OpenLive(ch.Key, App.Catalog.ChannelUrl(ch), null, 0, ch.Name);
                         _previewLease.Relay.Changed += OnPreviewRelayChanged;
                     }
                     url = _previewLease.Url;

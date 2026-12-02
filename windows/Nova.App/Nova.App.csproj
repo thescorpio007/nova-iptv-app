@@ -14,7 +14,7 @@
     <AssemblyName>Nova</AssemblyName>
     <ApplicationIcon>Assets\nova.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>2.0.0</Version>
+    <Version>4.0.0</Version>
     <Product>Nova IPTV</Product>
     <Company>A.Hamrouni</Company>
     <Copyright>Designed by A.Hamrouni</Copyright>
