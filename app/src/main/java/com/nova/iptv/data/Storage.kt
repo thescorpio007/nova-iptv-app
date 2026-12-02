@@ -303,6 +303,7 @@ class Storage(context: Context) {
 
     fun addHealthEvent(line: String) {
         healthLog = listOf(line) + healthLog
+        NovaRecord.event("HEALTH", line.replace('|', ' '))
     }
 
     /** Last 40 live reconnects, newest first ("time|channel|text"): shown in the report (the repeated-second check). */
@@ -316,6 +317,7 @@ class Storage(context: Context) {
     fun addReconnect(channel: String, text: String) {
         val time = java.text.SimpleDateFormat("dd/MM HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date())
         reconnectLog = listOf("$time|$channel|$text") + reconnectLog
+        NovaRecord.event("RECONNECT", "$channel $text")
     }
 
     /**

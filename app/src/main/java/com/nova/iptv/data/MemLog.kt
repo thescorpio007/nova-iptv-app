@@ -41,6 +41,7 @@ object MemLog {
         val rt = Runtime.getRuntime()
         val line = SimpleDateFormat("dd/MM HH:mm", Locale.US).format(Date()) +
             " | total ${rssMb()} MB | java ${(rt.totalMemory() - rt.freeMemory()) shr 20} MB | native ${Debug.getNativeHeapAllocatedSize() shr 20} MB | $what"
+        NovaRecord.event("MEMORY", line)
         runCatching {
             val old = if (f.exists()) f.readLines().takeLast(399) else emptyList()
             f.writeText((old + line).joinToString("\n") + "\n")

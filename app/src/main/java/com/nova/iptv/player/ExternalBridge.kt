@@ -56,6 +56,39 @@ object ExternalBridge {
 
     fun enabled(c: Context) = (c.applicationContext as NovaApp).storage.extBridge
 
+    /** Players that really connected to Nova's address in this session (the self-test does not count). */
+    @Volatile private var connections = 0
+
+    fun note(c: Context, title: String, text: String) = log(c, title, "external player", text)
+
+    /** The player was started: say so, and 8 s later whether it ever connected to Nova. */
+    fun launched(c: Context, title: String, pkg: String, uri: String) {
+        val app = c.applicationContext
+        log(app, title, "external player", "started $pkg with $uri")
+        val before = connections
+        Handler(Looper.getMainLooper()).postDelayed({
+            if (session != null && connections == before) log(app, title, "external player", "$pkg has not connected to Nova's address after 8 s")
+        }, 8000)
+    }
+
+    /** Nova asks its own address once, like a player would: tells whether the address answers at all. */
+    private fun selfTest(c: Context, title: String, port: Int, token: String, ext: String) {
+        Thread({
+            val t0 = System.currentTimeMillis()
+            try {
+                Socket().use { sk ->
+                    sk.connect(java.net.InetSocketAddress(InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)), port), 3000)
+                    sk.soTimeout = 5000
+                    sk.getOutputStream().write("HEAD /$token/video.$ext HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Nova-Test: 1\r\nConnection: close\r\n\r\n".toByteArray())
+                    val line = sk.getInputStream().bufferedReader(Charsets.ISO_8859_1).readLine()
+                    log(c, title, "external player", "self-test: Nova's address answered \"${line ?: "nothing"}\" in ${System.currentTimeMillis() - t0} ms")
+                }
+            } catch (e: Exception) {
+                log(c, title, "external player", "self-test FAILED: ${e.javaClass.simpleName} ${e.message}")
+            }
+        }, "nova-bridge-selftest").start()
+    }
+
     fun eligible(c: Context, item: PlayItem): Boolean =
         enabled(c) && item.url.startsWith("http", true) && !item.isHls && !item.isLocal &&
             !item.url.startsWith("http://127.0.0.1") && item.downloadId == null && !item.catchupNeedsDirect()
@@ -129,10 +162,11 @@ object ExternalBridge {
                 session = s
                 lastActivity = System.currentTimeMillis()
                 requests = 0
-                val srv = server ?: ServerSocket(0, 8, InetAddress.getLoopbackAddress()).also { server = it; startAccept(it, app) }
+                val srv = server ?: ServerSocket(0, 8, InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))).also { server = it; startAccept(it, app) }
                 result = Uri.parse("http://127.0.0.1:${srv.localPort}/${s.token}/video.${s.ext}")
                 BridgeService.start(app, item.title)
                 log(app, item.title, "external player", "ready on 127.0.0.1:${srv.localPort}")
+                selfTest(app, item.title, srv.localPort, s.token, s.ext)
             } catch (t: Throwable) {
                 android.util.Log.w("NovaBridge", "direct link used: ${t.message}")
                 log(app, item.title, "external player", "direct link used: ${t.message}")
@@ -173,19 +207,26 @@ object ExternalBridge {
 
     private fun handle(sock: Socket) {
         val s = session
-        appCtx?.let { log(it, s?.title ?: "", "external player connected", "from ${sock.inetAddress?.hostAddress}") }
         var counted = false
+        var test = false
         try {
             sock.tcpNoDelay = true
             val input = sock.getInputStream().bufferedReader(Charsets.ISO_8859_1)
-            val first = input.readLine() ?: run { appCtx?.let { log(it, s?.title ?: "", "external player", "closed the connection without a request") }; return }
+            val first = input.readLine() ?: run { appCtx?.let { log(it, s?.title ?: "", "external player", "a connection from ${sock.inetAddress?.hostAddress} closed without a request") }; return }
             val parts = first.split(' ')
             if (parts.size < 2) return
             var range: String? = null
+            var agent = ""
             while (true) {
                 val l = input.readLine() ?: break
                 if (l.isEmpty()) break
                 if (l.startsWith("range:", true)) range = l.substringAfter(':').trim()
+                if (l.startsWith("user-agent:", true)) agent = l.substringAfter(':').trim().take(60)
+                if (l.startsWith("x-nova-test:", true)) test = true
+            }
+            if (!test) {
+                connections++
+                appCtx?.let { log(it, s?.title ?: "", "external player connected", "from ${sock.inetAddress?.hostAddress} · $agent") }
             }
             val out = sock.getOutputStream()
             if (s == null || !parts[1].startsWith("/${s.token}/")) {
@@ -198,8 +239,8 @@ object ExternalBridge {
                 runCatching { activeSock?.close() }
                 activeSock = sock
             }
-            active++; counted = true; requests++
-            appCtx?.let { log(it, s.title, "external player asked", "${parts[0]} ${range ?: "whole"}") }
+            active++; counted = true; if (!head) requests++
+            if (!test) appCtx?.let { log(it, s.title, "external player asked", "${parts[0]} ${range ?: "whole"}") }
             lastActivity = System.currentTimeMillis()
             if (s.live && s.liveBufId != null) serveLiveEngine(s, out, head)
             else if (s.live) serveLive(s, out, head) else serveFilm(s, out, range, head)

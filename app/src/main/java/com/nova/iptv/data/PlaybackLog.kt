@@ -74,6 +74,8 @@ object PlaybackLog {
             .put("c0", s.cushionStart).put("cmax", s.cushionMax).put("cmin", if (s.cushionMin == Int.MAX_VALUE) -1 else s.cushionMin)
             .put("rb", s.rebuffers).put("rbms", s.rebufferMs).put("act", s.actions.joinToString(" · "))
             .put("res", s.result).put("note", s.note)
+        NovaRecord.event("PLAYED", "${s.result} ${s.title} · ${s.server} · ${s.kind} · start ${s.startMs} ms · watched ${dur / 1000} s · rebuffers ${s.rebuffers} (${s.rebufferMs / 1000} s)" +
+            (if (s.note.isNotBlank()) " · ${s.note}" else "") + (if (s.actions.isNotEmpty()) " · " + s.actions.joinToString(" · ") else ""))
         runCatching {
             synchronized(this) {
                 file.appendText(o.toString() + "\n")
@@ -142,7 +144,8 @@ object PlaybackLog {
         // Every drive Nova found (and how) — shows why a USB stick was or wasn't used.
         runCatching {
             val drives = Locations.drives().filter { it.removable }
-            sb.appendLine("Drives  : " + if (drives.isEmpty()) "no USB / SD drive found" else drives.joinToString(" | ") { Locations.statusOf(it).lines().first() + " [" + it.how + "]" })
+            sb.appendLine("Record  : " + NovaRecord.where())
+        sb.appendLine("Drives  : " + if (drives.isEmpty()) "no USB / SD drive found" else drives.joinToString(" | ") { Locations.statusOf(it).lines().first() + " [" + it.how + "]" })
         }
         sb.appendLine("──────────────── SUMMARY ────────────────")
         if (r.isEmpty()) sb.appendLine("Nothing played in this period.")

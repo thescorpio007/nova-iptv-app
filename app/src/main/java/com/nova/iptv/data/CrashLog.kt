@@ -53,6 +53,7 @@ object CrashLog {
         val stamp = SimpleDateFormat("dd/MM/yyyy HH:mm:ss", Locale.getDefault()).format(at)
         val version = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull()
         val full = "Nova IPTV $version · $stamp\n$text" + if (extra.isNotBlank()) "\n\n$extra" else ""
+        NovaRecord.event("PROBLEM", full.take(3000))
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString("last", full.take(12000)).putBoolean("new", true).commit()
         runCatching {

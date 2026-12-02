@@ -110,8 +110,16 @@ object ExternalPlayer {
         // ↗ Through Nova: its buffer downloads (one connection), the player reads a local address.
         if (packageName != null && ExternalBridge.eligible(context, item)) {
             Toast.makeText(context, "Preparing… Nova feeds the player (one connection)", Toast.LENGTH_SHORT).show()
+            val asked = android.os.SystemClock.elapsedRealtime()
+            val app = context.applicationContext
             ExternalBridge.prepare(context, item) { local, mime ->
-                if (local != null) launch(context, item, packageName, local, mime) else openDirect(context, item, packageName)
+                // Nova's own player screen is closing at this very moment. When the video is ready at once (a channel
+                // that is already saved) the other player must not start before that screen is gone, or Nova's list
+                // comes back in front of it. So: at least 1.5 s after the request, from the application context.
+                val wait = (1500 - (android.os.SystemClock.elapsedRealtime() - asked)).coerceAtLeast(0L)
+                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                    if (local != null) launch(app, item, packageName, local, mime) else openDirect(app, item, packageName)
+                }, wait)
             }
             return true
         }
@@ -125,7 +133,12 @@ object ExternalPlayer {
             .putExtra(Intent.EXTRA_TITLE, item.title)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
             .setPackage(packageName)
-        return try { context.startActivity(intent); true } catch (e: Exception) {
+        return try {
+            context.startActivity(intent)
+            ExternalBridge.launched(context, item.title, packageName, uri.toString())
+            true
+        } catch (e: Exception) {
+            ExternalBridge.note(context, item.title, "launching $packageName failed: ${e.javaClass.simpleName} ${e.message}")
             ExternalBridge.stop(context)
             Toast.makeText(context, "Could not open the player", Toast.LENGTH_LONG).show(); false
         }
