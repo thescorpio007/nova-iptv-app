@@ -68,9 +68,31 @@ object Cast {
         set(v) = prefs.edit().putBoolean("receive", v).apply()
 
     private fun phones(): JSONObject = runCatching { JSONObject(prefs.getString("phones", "{}") ?: "{}") }.getOrDefault(JSONObject())
-    fun pairedPhones(): List<String> = phones().let { p -> p.keys().asSequence().map { p.optJSONObject(it)?.optString("name").orEmpty().ifBlank { "a phone" } }.toList() }
-    fun forgetPhones() = prefs.edit().putString("phones", "{}").apply()
-    private fun phoneSecret(id: String): String? = phones().optJSONObject(id)?.optString("secret")?.takeIf { it.isNotBlank() }
+    /** Every device paired with this one (either side paired first: one pairing works in both directions): id → name. */
+    fun pairedDevices(): List<Pair<String, String>> {
+        val p = phones()
+        val known = p.keys().asSequence().map { it to p.optJSONObject(it)?.optString("name").orEmpty().ifBlank { "a device" } }.toList()
+        val old = prefs.all.keys.filter { it.startsWith("tv_") }.map { it.removePrefix("tv_") }.filter { id -> known.none { it.first == id } }
+            .map { it to "a device" }
+        return known + old
+    }
+    fun pairedPhones(): List<String> = pairedDevices().map { it.second }
+    fun forgetPhones() {
+        val e = prefs.edit().putString("phones", "{}")
+        prefs.all.keys.filter { it.startsWith("tv_") }.forEach { e.remove(it) }
+        e.apply()
+    }
+    /** Forgets one device (both directions). */
+    fun forget(id: String) {
+        prefs.edit().putString("phones", phones().also { it.remove(id) }.toString()).remove("tv_$id").apply()
+    }
+    /** Both devices keep the same key, so each can send to the other. */
+    private fun remember(id: String, name: String, secret: String) {
+        prefs.edit().putString("phones", phones().put(id, JSONObject().put("name", name).put("secret", secret)).toString())
+            .putString("tv_$id", secret).apply()
+    }
+    private fun phoneSecret(id: String): String? =
+        phones().optJSONObject(id)?.optString("secret")?.takeIf { it.isNotBlank() } ?: prefs.getString("tv_$id", null)
 
     // ------------------------------------------------------------------ encryption (AES-GCM with the shared key)
 
@@ -95,6 +117,14 @@ object Cast {
     data class PairRequest(val from: String, val phone: String, val code: String, val until: Long, var tries: Int = 0)
     /** A phone asking to pair: the TV shows [PairRequest.code]. */
     val pairing = MutableStateFlow<PairRequest?>(null)
+
+    /** 📩 An item another paired device wants to send: this device asks its user first (Accept / Decline). */
+    class Asking(val from: String, val title: String, val host: String, val action: String, val until: Long) {
+        val answer = java.util.concurrent.CompletableFuture<Boolean>()
+    }
+    val asking = MutableStateFlow<Asking?>(null)
+    /** The link of the last download started for a sender (its remote shows the progress). */
+    @Volatile var dlUrl: String? = null
 
     /** What the TV plays for a phone (the phone's remote shows it). */
     data class Now(val title: String, val pos: Long, val dur: Long, val playing: Boolean)
@@ -161,8 +191,7 @@ object Cast {
                     return 401 to err(if (req.tries >= 3) "Wrong code 3 times — start again." else "Wrong code — check the TV.")
                 }
                 val secret = newSecret()
-                val all = phones().put(phone, JSONObject().put("name", req.from).put("secret", secret))
-                prefs.edit().putString("phones", all.toString()).apply()
+                remember(phone, req.from, secret)
                 pairing.value = null
                 Log.i(TAG, "paired with ${req.from}")
                 200 to JSONObject().put("tv", myId).put("name", LocalShare.deviceName(app)).put("data", NovaCrypto.encrypt(secret, req.code)).toString()
@@ -174,7 +203,11 @@ object Cast {
                 when (path) {
                     "/cast/status" -> 200 to (now?.let {
                         JSONObject().put("title", it.title).put("pos", it.pos).put("dur", it.dur).put("playing", it.playing)
-                    } ?: JSONObject().put("idle", true)).toString()
+                    } ?: JSONObject().put("idle", true)).also { j ->
+                        dlUrl?.let { u -> com.nova.iptv.download.DownloadCenter.items.value.firstOrNull { it.url == u }?.let { d ->
+                            j.put("dl", if (d.totalBytes > 0) (d.doneBytes * 100 / d.totalBytes).toInt().coerceIn(0, 100) else 0).put("dlState", d.status.name)
+                        } }
+                    }.toString()
                     else -> {
                         val text = unseal(o.optString("data"), secret) ?: return 401 to err("pair")
                         val p = runCatching { JSONObject(text) }.getOrNull() ?: return 400 to err("bad request")
@@ -182,8 +215,27 @@ object Cast {
                             commands.tryEmit(p.optString("cmd"))
                             200 to "{}"
                         } else {
-                            playHere(p, from)
-                            200 to JSONObject().put("ok", true).put("shown", canStartFromBackground()).toString()
+                            val url = p.optString("url")
+                            if (!url.startsWith("http", true) && !p.optBoolean("stream")) return 400 to err("bad request")
+                            val action = p.optString("action").ifBlank { "play" }
+                            if (action != "play" && p.optBoolean("live")) return 400 to err("A live channel can only be played.")
+                            // Every item needs a yes on this device (nothing happens before it).
+                            if (!canStartFromBackground()) return 409 to err("${LocalShare.deviceName(app)} can't show the question now — open Nova on it (or allow “Display over other apps”).")
+                            if (asking.value != null) return 409 to err("${LocalShare.deviceName(app)} is already asking about another item — try again in a moment.")
+                            val host = runCatching { Uri.parse(url).host }.getOrNull() ?: "this device"
+                            val ask = Asking(from, p.optString("title").ifBlank { "Video" }, host, action, System.currentTimeMillis() + 60_000)
+                            asking.value = ask
+                            Handler(Looper.getMainLooper()).post {
+                                runCatching { app.startActivity(Intent(app, com.nova.iptv.ui.CastAcceptActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                            }
+                            Log.i(TAG, "asked: $from wants to $action ${ask.title}")
+                            val yes = runCatching { ask.answer.get(60, java.util.concurrent.TimeUnit.SECONDS) }.getOrNull()
+                            asking.value = null
+                            when (yes) {
+                                true -> { perform(p, from, action); 200 to JSONObject().put("ok", true).put("shown", true).toString() }
+                                false -> 403 to err("${LocalShare.deviceName(app)} declined.")
+                                else -> 408 to err("No answer from ${LocalShare.deviceName(app)}: nobody accepted in 60 s.")
+                            }
                         }
                     }
                 }
@@ -193,6 +245,23 @@ object Cast {
     }
 
     private fun err(message: String) = JSONObject().put("error", message).toString()
+
+    /** After "Accept": what the sender chose — play, download & play, or download only. */
+    private fun perform(o: JSONObject, from: String, action: String) {
+        val url = o.optString("url")
+        val title = o.optString("title").ifBlank { "Video" }
+        if (action == "play" || o.optBoolean("stream")) return playHere(o, from)
+        o.optJSONObject("headers")?.let { h ->
+            val host = runCatching { Uri.parse(url).host }.getOrNull()
+            if (host != null && h.length() > 0) (app as NovaApp).storage.let { st -> st.setLinkHeaders(host, st.linkHeaders(host) + h.keys().asSequence().associateWith { h.optString(it) }) }
+        }
+        dlUrl = url
+        Log.i(TAG, "$action from $from: $title")
+        Handler(Looper.getMainLooper()).post {
+            if (action == "download") com.nova.iptv.ui.LinkActions.download(app, url, title)
+            else com.nova.iptv.ui.LinkActions.downloadAndWatch(app, url, title)
+        }
+    }
 
     fun playHere(o: JSONObject, from: String) {
         val url = o.optString("url")
@@ -329,7 +398,7 @@ object Cast {
         val paired: Boolean get() = secretFor(id) != null
     }
 
-    fun secretFor(tvId: String): String? = runCatching { prefs.getString("tv_$tvId", null) }.getOrNull()
+    fun secretFor(tvId: String): String? = runCatching { prefs.getString("tv_$tvId", null) ?: phoneSecret(tvId) }.getOrNull()
     var lastTv: String?
         get() = prefs.getString("last_tv", null)
         set(v) = prefs.edit().putString("last_tv", v).apply()
@@ -367,17 +436,18 @@ object Cast {
         val (status, o) = post(tv, "/cast/pair2", base().put("proof", NovaCrypto.encrypt(myId, code)), 30)
         if (status != 200) return@withContext o.optString("error").ifBlank { "The TV answered $status" }
         val secret = runCatching { NovaCrypto.decrypt(o.optString("data"), code) }.getOrNull() ?: return@withContext "Pairing failed — try again."
-        prefs.edit().putString("tv_${o.optString("tv").ifBlank { tv.id }}", secret).apply()
+        remember(o.optString("tv").ifBlank { tv.id }, o.optString("name").ifBlank { tv.name }, secret)
         null
     }
 
     /** "ok", "ok-hidden" (the TV couldn't come to the front: open Nova on it), "pair", or what went wrong. */
     suspend fun play(tv: Tv, payload: JSONObject): String = withContext(Dispatchers.IO) {
         val secret = secretFor(tv.id) ?: return@withContext "pair"
-        val (code, o) = post(tv, "/cast/play", base().put("data", seal(payload.toString(), secret)))
+        // The other device asks its user first (up to 60 s): this call waits for the answer.
+        val (code, o) = post(tv, "/cast/play", base().put("data", seal(payload.toString(), secret)), 75)
         when {
             code == 200 -> { lastTv = tv.id; if (o.optBoolean("shown", true)) "ok" else "ok-hidden" }
-            code == 401 -> { prefs.edit().remove("tv_${tv.id}").apply(); "pair" }
+            code == 401 -> { forget(tv.id); "pair" }
             else -> o.optString("error").ifBlank { "The TV answered $code" }
         }
     }
@@ -397,11 +467,17 @@ object Cast {
      * What is sent for [item]: the link (with the site details it needs), or — for a video on this phone — the
      * address where the phone serves it. Second = what went wrong.
      */
-    fun payload(item: PlayItem, positionMs: Long): Pair<JSONObject?, String?> {
+    fun payload(item: PlayItem, positionMs: Long, action: String = "play"): Pair<JSONObject?, String?> {
         val st = (app as NovaApp).storage
         var url = item.url
         var stream = false
-        if (url.startsWith("nova-dl://")) return null to "This download is still running — send it to the TV when it has finished."
+        if (url.startsWith("nova-dl://")) {
+            // A download in progress: only the original link is sent (the other device streams / downloads it itself).
+            val orig = item.downloadId?.let { com.nova.iptv.download.DownloadCenter.get(it) }?.takeIf { it.kind != "livebuffer" }?.url
+            url = orig?.takeIf { it.startsWith("http", true) }
+                ?: return null to "This download has no original link to send — send it again when it has finished."
+        }
+        if (action != "play" && (item.isLive || item.isLocal)) return null to "A live channel or a video stored on this device can only be played."
         if (item.isLocal) {
             url = serve(url, item.title) ?: return null to "This phone has no Wi-Fi address — connect it to the same Wi-Fi as the TV."
             stream = true
@@ -409,7 +485,7 @@ object Cast {
         val o = JSONObject()
             .put("url", url).put("title", item.title).put("live", item.isLive)
             .put("type", item.saved.type).put("id", item.saved.id).put("acc", item.saved.accountId)
-            .put("pos", if (item.isLive) 0 else positionMs).put("stream", stream)
+            .put("pos", if (item.isLive) 0 else positionMs).put("stream", stream).put("action", action)
         item.saved.icon?.takeIf { it.startsWith("http") }?.let { o.put("icon", it) }
         if (!stream) {
             val host = runCatching { Uri.parse(url).host }.getOrNull()

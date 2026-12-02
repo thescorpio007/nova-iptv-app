@@ -90,7 +90,7 @@ fun DownloadsScreen(vm: MainViewModel, onPlay: PlayFn) {
                     else Toast.makeText(context, "The file is no longer on the device.", Toast.LENGTH_LONG).show()
                 },
                 onStop = { com.nova.iptv.download.LiveRec.stop(context, "stopped by you (Downloads)") },
-                onTv = if (com.nova.iptv.data.Cast.isTv(context) || d.status == DownloadStatus.RECORDING) null else ({
+                onTv = if (d.status == DownloadStatus.RECORDING) null else ({
                     val item = vm.localPlayItem(d)
                     if (item != null) com.nova.iptv.data.Cast.open(context, item, resumeAt)
                 }),
@@ -118,7 +118,7 @@ fun DownloadsScreen(vm: MainViewModel, onPlay: PlayFn) {
                     val item = vm.watchDownload(d)
                     if (item != null) onPlay(listOf(item), 0)
                 },
-                onTv = if (com.nova.iptv.data.Cast.isTv(context)) null else ({
+                onTv = ({
                     val item = vm.localPlayItem(d)
                     if (item != null) com.nova.iptv.data.Cast.open(context, item, vm.resumePosition(item.saved))
                     else Toast.makeText(context, "The file is no longer on the device.", Toast.LENGTH_LONG).show()

@@ -555,7 +555,7 @@ class PlayerActivity : ComponentActivity() {
         recButton = pill("● Rec") { toggleRecording() }
         downloadButton = pill("⬇ Download") { downloadCurrent() }
         externalButton = pill("↗ External player") { openExternal() }
-        val castButton = pill("📺 Play on TV") { sendToTv() }.also { if (com.nova.iptv.data.Cast.isTv(this)) it.visibility = View.GONE }
+        val castButton = pill("📤 Send to device") { sendToTv() }
         val rotateButton = pill("⟲ Rotate") { rotateNow() }.also { if (!PlayerUi.compact(this)) it.visibility = View.GONE }
         aspectButton = pill("Aspect: Fit") { cycleAspect() }
         favButton = pill("♡ Favorite") { toggleFavorite() }
@@ -689,13 +689,12 @@ class PlayerActivity : ComponentActivity() {
                 "ℹ Video info" to { showVideoInfo() },
                 "♡ Favorite" to { toggleFavorite() },
                 "↗ External player" to { openExternal() },
-                "📺 Play on TV" to { sendToTv() },
+                "📤 Send to device" to { sendToTv() },
                 "⟲ Rotate" to { rotateNow() },
             ),
         )
         if (!PlayerUi.compact(this)) vod.extraViews["⟲ Rotate"]?.visibility = View.GONE
         listOf("⏮ From start", "⏭ Newest", "■ Stop rec").forEach { vod.extraViews[it]?.visibility = View.GONE }
-        if (com.nova.iptv.data.Cast.isTv(this)) vod.extraViews["📺 Play on TV"]?.visibility = View.GONE
         vod.addBottomView(linkLine())
         // Keep the controls clear of the camera cut-out.
         androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(vod.view) { v, insets ->

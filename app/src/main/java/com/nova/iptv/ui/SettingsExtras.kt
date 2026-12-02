@@ -160,7 +160,7 @@ object SettingsNumbers {
         "● Recording", "⬛ Hide picture", "Built-in player", "Playback engine",
         "Downloads", "Web browser",
         "Storage", "Drives", "File organisation", "Buffers",
-        "Display", "Sorting", "Films & series view", "Live TV view", "📡 Receive from phones", "Start-up", "Remote control",
+        "Display", "Sorting", "Films & series view", "Live TV view", "🔗 Paired devices & receiving", "Start-up", "Remote control",
         "🔑 Permissions & start-up", "Advanced", "Last problem & playback report", "Reset",
         "Updates",
     ).mapIndexed { i, k -> k to i + 1 }.toMap()
@@ -1909,18 +1909,25 @@ private fun HidePictureCard() {
 }
 
 
-/** 📡 Receive from phones: 📺 Play on TV from Nova on a phone (paired once with a code). */
+/** 🔗 Paired devices & receiving: Nova devices that can send to each other (paired once with a code); every item asks first. */
 @Composable
 private fun ReceiveFromPhonesCard() {
     val ctx = LocalContext.current
     var on by remember { mutableStateOf(com.nova.iptv.data.Cast.receiving) }
-    var phones by remember { mutableStateOf(com.nova.iptv.data.Cast.pairedPhones()) }
-    SettingsCard("📡 Receive from phones", summary = (if (on) "On" else "Off") + " · name “Nova · ${com.nova.iptv.data.LocalShare.deviceName(ctx)}”") {
-        Hint("Nova on a phone can send what it plays to this device (📺 Play on TV): films, episodes, live channels, links and videos stored on the phone. The first time, this screen shows a 4-digit code to type on the phone.")
-        Text("Nova phones (📺 Play on TV)", fontWeight = FontWeight.Medium)
+    var devices by remember { mutableStateOf(com.nova.iptv.data.Cast.pairedDevices()) }
+    SettingsCard("🔗 Paired devices & receiving", summary = (if (on) "On" else "Off") + " · name “Nova · ${com.nova.iptv.data.LocalShare.deviceName(ctx)}”") {
+        Hint("Nova on any of your devices (TV box, phone, tablet) can send a link to another paired Nova: play it, download and play it, or only download it. The sender decides; this device only says Accept or Decline — every time. Only the link is sent, never the video. The first time, one device shows a 4-digit code to type on the other; after that each can send to the other.")
+        Text("Receive from my paired devices", fontWeight = FontWeight.Medium)
         ChoiceRow(listOf("on" to "On", "off" to "Off"), if (on) "on" else "off") { on = it == "on"; com.nova.iptv.data.Cast.receiving = on }
-        Text(if (phones.isEmpty()) "No phone paired yet" else "Paired: " + phones.joinToString(", "), fontSize = 13.sp)
-        if (phones.isNotEmpty()) OutlinedButton(onClick = { com.nova.iptv.data.Cast.forgetPhones(); phones = emptyList() }) { Text("Remove paired phones") }
+        Text(if (devices.isEmpty()) "No device paired yet" else "Paired devices:", fontSize = 13.sp)
+        devices.forEach { (id, name) ->
+            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("🔗 $name", modifier = Modifier.weight(1f), fontSize = 14.sp)
+                OutlinedButton(onClick = { com.nova.iptv.data.Cast.forget(id); devices = com.nova.iptv.data.Cast.pairedDevices() }) { Text("Forget") }
+            }
+        }
+        if (devices.size > 1) OutlinedButton(onClick = { com.nova.iptv.data.Cast.forgetPhones(); devices = emptyList() }) { Text("Forget all paired devices") }
+        Hint("To pair a new device: open any film or channel there → 📤 Send to a device → choose this device.")
         var dlna by remember { mutableStateOf(com.nova.iptv.data.Dlna.mode) }
         Text("DLNA apps (BubbleUPnP, Web Video Caster, gallery “cast”…)", fontWeight = FontWeight.Medium)
         Hint("This device appears as “${com.nova.iptv.data.Dlna.friendlyName()}” in DLNA cast apps on any phone of this Wi-Fi. “Ask me first” shows a popup that plays after 10 s unless you refuse.")

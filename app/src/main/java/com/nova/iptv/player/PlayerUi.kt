@@ -25,7 +25,7 @@ object PlayerUi {
         Regex("^ℹ Video info$") to "ℹ Info",
         Regex("^↗ External player$") to "↗ External",
         Regex("^⬛ Hide picture$") to "⬛ Hide",
-        Regex("^📺 Play on TV$") to "📺 TV",
+        Regex("^📤 Send to device$") to "📤 Send",
     )
 
     fun short(text: CharSequence): CharSequence {

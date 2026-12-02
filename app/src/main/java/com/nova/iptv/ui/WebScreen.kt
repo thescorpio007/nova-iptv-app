@@ -997,6 +997,14 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
         app.storage.setLinkHeaders(host, app.storage.linkHeaders(host) + headers.filterValues { it.isNotBlank() })
         val name = v.title.ifBlank { bestName() }.ifBlank { pageUri.host ?: "Video" }.let { if (v.height > 0) "$it (${v.height}p)" else it }
         when (what) {
+            3 -> com.nova.iptv.data.Cast.open(
+                context,
+                com.nova.iptv.player.PlayItem(
+                    com.nova.iptv.data.SavedItem(com.nova.iptv.data.ItemType.MOVIE, v.url, name, accountId = "link"),
+                    v.url, isLive = false, temporary = true,
+                ),
+                0,
+            )
             0 -> LinkActions.play(context, v.url, name)
             1 -> LinkActions.downloadAndWatch(context, v.url, name)
             else -> {
@@ -1318,7 +1326,7 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
                 ) {
                     Text("[${v.quality}] " + v.title.ifBlank { bestName() }.ifBlank { "Video" }, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                     Text((v.info.ifBlank { v.kind }) + " · from " + (Uri.parse(v.page).host ?: ""), fontSize = 11.sp, color = Color(0xFFAAAAAA))
-                    listOf("▶  Play now", "⬇▶  Download & watch", "⬇  Download only").forEachIndexed { i, label ->
+                    listOf("▶  Play now", "⬇▶  Download & watch", "⬇  Download only", "📤  Send to a device…").forEachIndexed { i, label ->
                         FocusBox(onClick = { choose = null; listOpen = false; act(v, i) }, modifier = Modifier.fillMaxWidth()) {
                             Text(label, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp))
                         }

@@ -120,19 +120,25 @@ private fun CastPanel(item: PlayItem, positionMs: Long, onSent: ((Boolean) -> Un
     var continueAt by remember { mutableStateOf(true) }
     var stopPhone by remember { mutableStateOf(true) }
     var countdown by remember { mutableIntStateOf(-1) }
+    // What the other device should do (the sender decides; the receiver only accepts): play / play_dl / download.
+    var action by remember { mutableStateOf("play") }
+    var waitingFor by remember { mutableStateOf<String?>(null) }
+    val canChoose = !item.isLive && !item.isLocal
 
     fun send(tv: Cast.Tv) {
         if (busy) return
-        busy = true; message = null; countdown = -1
+        busy = true; message = null; countdown = -1; waitingFor = tv.name
         scope.launch {
-            val (payload, problem) = Cast.payload(item, if (continueAt) positionMs else 0)
-            if (payload == null) { busy = false; message = problem; return@launch }
-            when (val r = Cast.play(tv, payload)) {
+            val (payload, problem) = Cast.payload(item, if (continueAt) positionMs else 0, if (canChoose) action else "play")
+            if (payload == null) { busy = false; waitingFor = null; message = problem; return@launch }
+            val r = Cast.play(tv, payload)
+            waitingFor = null
+            when (r) {
                 "ok", "ok-hidden" -> {
                     if (payload.optBoolean("stream")) CastService.start(context)
                     hiddenNote = r == "ok-hidden"
                     playingOn = tv
-                    onSent?.invoke(stopPhone)
+                    if (action != "download" || !canChoose) onSent?.invoke(stopPhone)
                 }
                 "pair" -> {
                     val err = Cast.askPair(tv)
@@ -159,11 +165,11 @@ private fun CastPanel(item: PlayItem, positionMs: Long, onSent: ((Boolean) -> Un
     Panel {
         val on = playingOn
         when {
-            on != null -> RemotePanel(item, on, hiddenNote, onClose)
+            on != null -> RemotePanel(item, on, hiddenNote, if (canChoose) action else "play", onClose)
             pairing != null -> {
                 val tv = pairing!!
                 Text("🔐 Pair with ${tv.name}", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = GREEN)
-                Text("Your TV now shows a 4-digit code. Type it here. You only do this once for this TV; the links are then sent encrypted.", fontSize = 13.sp, color = Color(0xFF9FB3E0))
+                Text("The other device now shows a 4-digit code. Type it here. You only do this once; after it each device can send to the other (links are sent encrypted, and every item still asks first on the receiving device).", fontSize = 13.sp, color = Color(0xFF9FB3E0))
                 TvTextField(
                     code, { v -> code = v.filter { it.isDigit() }.take(4) },
                     label = { Text("Code shown on the TV") }, singleLine = true,
@@ -189,13 +195,14 @@ private fun CastPanel(item: PlayItem, positionMs: Long, onSent: ((Boolean) -> Un
                 }
             }
             else -> {
-                Text("📺 Play on TV", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = GREEN)
+                Text("📤 Send to a device", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = GREEN)
                 Text(item.title, fontSize = 14.sp, maxLines = 1)
-                Text("Nova TVs on this Wi-Fi (found automatically):", fontSize = 13.sp, color = Color(0xFF9FB3E0))
+                Text("Only the link is sent — the video itself stays where it is.", fontSize = 12.sp, color = Color(0xFF9FB3E0))
+                Text("Nova devices on this Wi-Fi (found automatically):", fontSize = 13.sp, color = Color(0xFF9FB3E0))
                 val list = tvs
                 when {
                     list == null -> { LinearProgressIndicator(Modifier.fillMaxWidth()); Text("Looking…", fontSize = 13.sp) }
-                    list.isEmpty() -> Text("No Nova found. Open Nova on the TV box (same Wi-Fi), then search again.", fontSize = 14.sp)
+                    list.isEmpty() -> Text("No Nova found. Open Nova on the other device (same Wi-Fi), then search again.", fontSize = 14.sp)
                     else -> LazyColumn(Modifier.heightIn(max = 240.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(list, key = { it.id }) { tv ->
                             FocusBox(onClick = { if (tv.receiving) send(tv) }, modifier = Modifier.fillMaxWidth()) { f ->
@@ -219,12 +226,19 @@ private fun CastPanel(item: PlayItem, positionMs: Long, onSent: ((Boolean) -> Un
                         }
                     }
                 }
-                if (!item.isLive && positionMs > 10_000) {
-                    CheckLine("Continue at ${clock(positionMs)} on the TV", continueAt) { continueAt = it; countdown = -1 }
+                if (canChoose) {
+                    Text("What should it do there? (you decide)", fontSize = 13.sp, color = Color(0xFF9FB3E0))
+                    ChoiceLine("▶  Play now", action == "play") { action = "play"; countdown = -1 }
+                    ChoiceLine("⬇▶  Download & play", action == "play_dl") { action = "play_dl"; countdown = -1 }
+                    ChoiceLine("⬇  Download only", action == "download") { action = "download"; countdown = -1 }
                 }
-                if (onSent != null) CheckLine("Stop playing on the phone", stopPhone) { stopPhone = it; countdown = -1 }
+                if (!item.isLive && positionMs > 10_000 && (!canChoose || action != "download")) {
+                    CheckLine("Continue at ${clock(positionMs)} there", continueAt) { continueAt = it; countdown = -1 }
+                }
+                if (onSent != null && (!canChoose || action != "download")) CheckLine("Stop playing on this device", stopPhone) { stopPhone = it; countdown = -1 }
                 if (item.isLocal) Text("This video is on the phone: the phone streams it to the TV (keep it on this Wi-Fi).", fontSize = 12.sp, color = Color(0xFF9FB3E0))
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                waitingFor?.let { Text("Waiting for $it to accept… (up to 60 s)", fontSize = 13.sp, color = Color(0xFFFFD27A)) }
                 message?.let { Text(it, color = Color(0xFFFFB4A8), fontSize = 13.sp) }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Column(Modifier.weight(1f)) {
@@ -236,6 +250,18 @@ private fun CastPanel(item: PlayItem, positionMs: Long, onSent: ((Boolean) -> Un
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ChoiceLine(label: String, selected: Boolean, onPick: () -> Unit) {
+    FocusBox(onClick = onPick, modifier = Modifier.fillMaxWidth()) { f ->
+        Text(
+            (if (selected) "◉  " else "○  ") + label,
+            modifier = Modifier.fillMaxWidth().background(if (f) Color(0x33FFFFFF) else Color.Transparent, RoundedCornerShape(8.dp)).padding(6.dp),
+            fontSize = 15.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+            color = if (selected) GREEN else Color.White,
+        )
     }
 }
 
@@ -252,36 +278,43 @@ private fun CheckLine(label: String, checked: Boolean, onChange: (Boolean) -> Un
 
 /** The phone as a remote while the TV plays: position, ⏸, −30 s, +30 s, ■ Stop. */
 @Composable
-private fun RemotePanel(item: PlayItem, tv: Cast.Tv, hiddenNote: Boolean, onClose: () -> Unit) {
+private fun RemotePanel(item: PlayItem, tv: Cast.Tv, hiddenNote: Boolean, action: String, onClose: () -> Unit) {
     val scope = rememberCoroutineScope()
     val context = androidx.compose.ui.platform.LocalContext.current
     var pos by remember { mutableStateOf(0L) }
     var dur by remember { mutableStateOf(0L) }
     var playing by remember { mutableStateOf(true) }
     var ended by remember { mutableStateOf(false) }
+    var dl by remember { mutableStateOf(-1) }
+    val downloadOnly = action == "download"
     val streaming by Cast.streaming.collectAsStateWithLifecycle()
     LaunchedEffect(tv.id) {
         var idle = 0
         while (true) {
             val s = Cast.status(tv)
+            if (s != null && s.has("dl")) dl = s.optInt("dl", -1)
             if (s != null && !s.optBoolean("idle")) {
                 idle = 0
                 pos = s.optLong("pos"); dur = s.optLong("dur"); playing = s.optBoolean("playing", true)
-            } else if (s != null && ++idle >= 3) ended = true
+            } else if (s != null && !downloadOnly && ++idle >= 3) ended = true
             delay(2000)
         }
     }
     fun cmd(c: String) { scope.launch { Cast.control(tv, c) } }
-    Text("📡 Playing on ${tv.name}", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = GREEN)
+    Text(if (downloadOnly) "✔ ${tv.name} accepted — downloading" else "📡 Playing on ${tv.name}", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = GREEN)
     Text(item.title, fontSize = 14.sp, maxLines = 2)
     if (hiddenNote) Text("Nova couldn't come to the front on the TV: open Nova there (or allow it “Display over other apps” in the TV's settings).", fontSize = 12.sp, color = Color(0xFFFFD27A))
-    if (ended) Text("The TV has stopped playing it.", fontSize = 13.sp, color = Color(0xFF9FB3E0))
-    if (!item.isLive && dur > 0) {
+    if (ended) Text("${tv.name} has stopped playing it.", fontSize = 13.sp, color = Color(0xFF9FB3E0))
+    if (dl >= 0) {
+        LinearProgressIndicator(progress = { dl / 100f }, modifier = Modifier.fillMaxWidth())
+        Text("⬇ Downloading on ${tv.name}: $dl %", fontSize = 13.sp, color = Color(0xFF9FB3E0))
+    }
+    if (!item.isLive && dur > 0 && !downloadOnly) {
         LinearProgressIndicator(progress = { (pos.toFloat() / dur).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
         Text("${clock(pos)} / ${clock(dur)}", fontSize = 13.sp, color = Color(0xFF9FB3E0))
     }
     if (streaming) Text("This phone is streaming the video: keep it on this Wi-Fi. The screen can turn off; the notification keeps it running.", fontSize = 12.sp, color = Color(0xFF9FB3E0))
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    if (!downloadOnly) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Column(Modifier.weight(1f)) { WideButton(if (playing) "⏸" else "▶") { playing = !playing; cmd("toggle") } }
         if (!item.isLive) {
             Column(Modifier.weight(1f)) { WideButton("−30 s") { cmd("seek:-30000") } }
@@ -291,7 +324,7 @@ private fun RemotePanel(item: PlayItem, tv: Cast.Tv, hiddenNote: Boolean, onClos
             WideButton("■ Stop") { cmd("stop"); CastService.stop(context); onClose() }
         }
     }
-    WideButton("Close (keeps playing on the TV)", onClick = onClose)
+    WideButton(if (downloadOnly) "Close (the download continues there)" else "Close (keeps playing there)", onClick = onClose)
 }
 
 /** TV: a phone asks to pair — shows the 4-digit code until it is typed (or 2 minutes). */
@@ -306,15 +339,62 @@ class CastPairActivity : ComponentActivity() {
                 Box(Modifier.fillMaxSize().background(Color(0xAA000000)), contentAlignment = Alignment.Center) {
                     val r = req ?: return@Box
                     Panel {
-                        Text("📲 “${r.from}” wants to send videos to this TV", fontSize = 20.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+                        Text("📲 “${r.from}” wants to pair with this device", fontSize = 20.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
                         Text(r.code.toCharArray().joinToString(" "), fontSize = 56.sp, fontWeight = FontWeight.ExtraBold, color = GREEN,
                             textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp))
-                        Text("Type this code on the phone. Next time it plays directly.", fontSize = 14.sp, color = Color(0xFF9FB3E0), textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+                        Text("Type this code on the other device. After that each can send to the other — and every item still asks you first.", fontSize = 14.sp, color = Color(0xFF9FB3E0), textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
                         WideButton("Refuse") { Cast.pairing.value = null }
                     }
                 }
             }
         }
+    }
+}
+
+/** 📩 A paired device wants to send something: only Accept / Decline here — what to do was chosen by the sender. */
+class CastAcceptActivity : ComponentActivity() {
+    private var answered = false
+    private fun answer(yes: Boolean) {
+        answered = true
+        Cast.asking.value?.answer?.complete(yes)
+        finish()
+    }
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent {
+            NovaTheme {
+                val ask by Cast.asking.collectAsStateWithLifecycle()
+                var left by remember { mutableIntStateOf(60) }
+                LaunchedEffect(ask) { if (ask == null) finish() }
+                LaunchedEffect(Unit) {
+                    while (left > 0) { delay(1000); left-- }
+                    answer(false)
+                }
+                Box(Modifier.fillMaxSize().background(Color(0xAA000000)), contentAlignment = Alignment.Center) {
+                    val a = ask ?: return@Box
+                    Panel {
+                        Text("📩 “${a.from}” wants to send you…", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = GREEN, modifier = Modifier.fillMaxWidth())
+                        Text(a.title, fontSize = 18.sp, maxLines = 2)
+                        Text("from ${a.host}", fontSize = 13.sp, color = Color(0xFF9FB3E0))
+                        Text(
+                            when (a.action) { "download" -> "⬇  It will be downloaded to this device"; "play_dl" -> "⬇▶  It will be downloaded and played"; else -> "▶  It will be played now" },
+                            fontWeight = FontWeight.Bold, modifier = Modifier.padding(vertical = 6.dp),
+                        )
+                        Text("Only the link was sent. Accept starts it; Decline does nothing.", fontSize = 12.sp, color = Color(0xFF9FB3E0))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
+                            Column(Modifier.weight(1f)) { WideButton("✔ Accept", primary = true) { answer(true) } }
+                            Column(Modifier.weight(1f)) { WideButton("✖ Decline") { answer(false) } }
+                        }
+                        Text("Declines by itself in $left s", fontSize = 12.sp, color = Color(0xFF9FB3E0))
+                    }
+                }
+            }
+        }
+    }
+    override fun onDestroy() {
+        // Closed without an answer (Back, or the system): that is a "no".
+        if (!answered && isFinishing) Cast.asking.value?.answer?.complete(false)
+        super.onDestroy()
     }
 }
 
