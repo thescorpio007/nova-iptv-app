@@ -43,14 +43,21 @@ object DownloadCenter {
     }
 
     fun update(id: String, persist: Boolean = true, change: (DownloadItem) -> DownloadItem) {
+        var finished = false
         synchronized(lock) {
+            val before = _items.value.firstOrNull { it.id == id }?.status
             _items.value = _items.value.map { if (it.id == id) change(it) else it }
             val now = System.currentTimeMillis()
             if (persist || now - lastSave > 5000) {
                 storage.downloads = _items.value
                 lastSave = now
             }
+            val after = _items.value.firstOrNull { it.id == id }
+            finished = before != DownloadStatus.DONE && after != null && after.status == DownloadStatus.DONE &&
+                after.parts == 0 && (after.kind == ItemType.MOVIE || after.kind == ItemType.EPISODE)
         }
+        // ✔ A film that just finished is checked (and corrected) in the background.
+        if (finished) DownloadVerify.schedule(id)
     }
 
     fun remove(id: String, deleteFile: Boolean) {

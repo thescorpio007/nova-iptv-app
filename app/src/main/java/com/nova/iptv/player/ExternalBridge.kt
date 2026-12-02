@@ -88,6 +88,10 @@ object ExternalBridge {
                     try { Thread.sleep(1500) } catch (_: InterruptedException) {}
                     val d = DownloadCenter.watchNow(app, item.title, item.url, ext, item.saved.type, item.saved.icon)
                     dlId = d.id
+                    if (d.status == DownloadStatus.DONE) {
+                        val r = com.nova.iptv.download.DownloadVerify.verify(d.id)
+                        log(app, item.title, "external player", "saved copy checked: ${r.note}")
+                    }
                     log(app, item.title, "external player", "download started (${d.status}), waiting for the size")
                     val end = System.currentTimeMillis() + 30_000
                     while (true) {
@@ -143,11 +147,12 @@ object ExternalBridge {
 
     private fun handle(sock: Socket) {
         val s = session
+        appCtx?.let { log(it, s?.title ?: "", "external player connected", "from ${sock.inetAddress?.hostAddress}") }
         var counted = false
         try {
             sock.tcpNoDelay = true
             val input = sock.getInputStream().bufferedReader(Charsets.ISO_8859_1)
-            val first = input.readLine() ?: return
+            val first = input.readLine() ?: run { appCtx?.let { log(it, s?.title ?: "", "external player", "closed the connection without a request") }; return }
             val parts = first.split(' ')
             if (parts.size < 2) return
             var range: String? = null
@@ -157,7 +162,10 @@ object ExternalBridge {
                 if (l.startsWith("range:", true)) range = l.substringAfter(':').trim()
             }
             val out = sock.getOutputStream()
-            if (s == null || !parts[1].startsWith("/${s.token}/")) { respond(out, 404, "Not Found"); return }
+            if (s == null || !parts[1].startsWith("/${s.token}/")) {
+                appCtx?.let { log(it, s?.title ?: "", "external player", "asked for ${parts[1].take(40)}: not found (session ${if (s == null) "closed" else "other"})") }
+                respond(out, 404, "Not Found"); return
+            }
             val head = parts[0].equals("HEAD", true)
             if (!head) {
                 // One reader at a time: the player's newest request replaces the older one.

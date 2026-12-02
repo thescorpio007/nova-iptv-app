@@ -1786,6 +1786,25 @@ class PlayerActivity : ComponentActivity() {
             }
             session?.fail(if (item.isLive) "FAIL" else "FILE", "stream / file not readable by Nova [$lastErrorName]")
             if (item.isLive) { channelFailed("stream not recognised"); return }
+            // ✔ A saved film Nova can't read: check it against the provider and repair it, then try again.
+            val dl = if (verifyTriedKey == item.url) null else savedDownloadFor(item)
+            if (dl != null) {
+                verifyTriedKey = item.url
+                showStatus("Checking the saved file…\nNova compares it with the provider and repairs what is damaged.")
+                val pos = (player?.currentPosition ?: 0L).coerceAtLeast(0L)
+                Thread({
+                    val r = runCatching { com.nova.iptv.download.DownloadVerify.verify(dl.id) }.getOrNull()
+                    handler.post {
+                        if (isFinishing || current !== item) return@post
+                        when {
+                            r != null && r.redownload -> showStatus("The saved copy was damaged: Nova is downloading it again (see Downloads).")
+                            r != null && r.fixed > 0 -> { containerRetries = 0; restartAt(item, pos) }
+                            else -> offerOtherApp(item, "Nova can't read this file's format", format = true)
+                        }
+                    }
+                }, "nova-verify-play").start()
+                return
+            }
             if (app.storage.failApp != "none") offerOtherApp(item, "Nova can't read this file's format", format = true)
             else showStatus("Nova can't read this file's format (not a problem of this device).\nPress OK (or tap here) to open it in an external player.").also { externalSuggested = true }
             return
@@ -2024,6 +2043,14 @@ class PlayerActivity : ComponentActivity() {
     private var lastErrorName: String? = null
     /** "Stream not recognised" retries for the item playing. */
     private var containerRetries = 0
+    private var verifyTriedKey: String? = null
+
+    /** The finished download behind a saved film that is being played (null = not a download). */
+    private fun savedDownloadFor(item: PlayItem): com.nova.iptv.data.DownloadItem? {
+        item.downloadId?.let { id -> DownloadCenter.get(id)?.let { return it } }
+        val path = if (item.url.startsWith("file:")) android.net.Uri.parse(item.url).path else item.url.takeIf { it.startsWith("/") }
+        return path?.let { p -> DownloadCenter.items.value.firstOrNull { it.path == p && it.status == com.nova.iptv.data.DownloadStatus.DONE } }
+    }
     private var bufferingAt = 0L
     /** Times the sound path ran dry in this session (Bluetooth check). */
     private var soundUnderruns = 0
