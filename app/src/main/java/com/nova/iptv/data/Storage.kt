@@ -673,6 +673,11 @@ class Storage(context: Context) {
         get() = prefs.getStringSet("ext_shown", emptySet())?.toSet() ?: emptySet()
         set(value) = prefs.edit().putStringSet("ext_shown", value).apply()
 
+    /** ⬆ The in-app update also takes test builds (GitHub "pre-release"): verified the same way, offered as soon as they exist. */
+    var updatePre: Boolean
+        get() = prefs.getBoolean("update_pre", true)
+        set(value) = prefs.edit().putBoolean("update_pre", value).apply()
+
     /** ↗ External players read from Nova's own buffer (one connection) instead of the provider's address. */
     var extBridge: Boolean
         get() = prefs.getBoolean("ext_bridge", true)

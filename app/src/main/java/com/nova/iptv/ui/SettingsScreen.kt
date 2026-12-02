@@ -645,13 +645,20 @@ fun BuffersSummary() {
 }
 
 
-/** Updates from GitHub Releases: checked every 6 hours; signature, SHA-256 and signing key verified before installing. */
+/** Updates from GitHub Releases: checked every hour; signature, SHA-256 and signing key verified before installing. */
 @Composable
 private fun UpdatesCard() {
     val context = LocalContext.current
-    SettingsCard("Updates", summary = "checked every 6 h") {
-        Text(com.nova.iptv.Updater.status(context).ifBlank { "Checked every 6 hours from GitHub; a popup offers a new build. Signature, SHA-256 and signing key are verified before installing." },
+    val st = (context.applicationContext as com.nova.iptv.NovaApp).storage
+    var withTest by remember { mutableStateOf(st.updatePre) }
+    SettingsCard("Updates", summary = "checked every hour" + if (withTest) " · test builds included" else "") {
+        Text(com.nova.iptv.Updater.status(context).ifBlank { "Checked every hour from GitHub; a new build is downloaded and verified at once, and a popup offers it. Signature, SHA-256 and signing key are verified before installing." },
             color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+        OutlinedButton(onClick = { withTest = !withTest; st.updatePre = withTest }) {
+            Text(if (withTest) "✓ Include test builds (pre-releases): ON" else "Include test builds (pre-releases): OFF")
+        }
+        Text("ON: every new build is offered as soon as it is published, even before its automatic test has finished. OFF: only builds that passed the test.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
         OutlinedButton(onClick = { context.startActivity(Intent(context, com.nova.iptv.UpdateActivity::class.java)) }) { Text("⬆ Check for updates") }
     }
 }

@@ -42,8 +42,8 @@ import java.security.cert.X509Certificate
  *  1. SHA256SUMS.txt must carry a valid signature (SHA256SUMS.sig) made with this app's own signing key,
  *  2. the downloaded APK's SHA-256 must match its line in SHA256SUMS.txt,
  *  3. the APK must be signed with the same key as the installed app (Android checks this again when installing).
- * Checked every 6 hours (and from the "Check for updates" button); a popup offers it, one tap installs.
- * Only releases that passed the automatic test are used (test builds stay marked "pre-release").
+ * Checked every hour (and from the "Check for updates" button); a popup offers it, one tap installs.
+ * Test builds (marked "pre-release" until the automatic test passes) are taken too, unless switched off in Settings › Updates.
  */
 object Updater {
     private const val REPO = "thescorpio007/nova-iptv-app"
@@ -55,8 +55,8 @@ object Updater {
     private const val NOTE_ID = 7701
     private const val JOB_ID = 7702
     private const val DAY = 24 * 3600_000L
-    /** Checked every 6 hours (when Nova is closed too); a found build is offered in a popup. */
-    const val EVERY = 6 * 3600_000L
+    /** Checked every hour (when Nova is closed too); a found build is downloaded, verified and offered in a popup. */
+    const val EVERY = 1 * 3600_000L
 
     private fun sp(c: Context) = c.applicationContext.getSharedPreferences("nova_update", Context.MODE_PRIVATE)
 
@@ -78,7 +78,7 @@ object Updater {
     fun lastCheck(c: Context): Long = sp(c).getLong("last_check", 0)
     private fun setStatus(c: Context, s: String) { sp(c).edit().putString("status", s).apply() }
 
-    // ---------------------------------------------------------------- scheduling (once a day, any network)
+    // ---------------------------------------------------------------- scheduling (every hour, any network)
     fun schedule(c: Context) {
         try {
             val js = c.getSystemService(JobScheduler::class.java) ?: return
@@ -89,7 +89,7 @@ object Updater {
         } catch (_: Exception) { }
     }
 
-    /** From the app's own start or service: check if the last check is over 6 hours old. */
+    /** From the app's own start or service: check if the last check is over an hour old. */
     fun maybe(c: Context, then: (() -> Unit)? = null) {
         schedule(c)
         if (System.currentTimeMillis() - lastCheck(c) < EVERY) return
@@ -100,11 +100,11 @@ object Updater {
         }.start()
     }
 
-    // ---------------------------------------------------------------- every 6 h while Nova runs, and the popup
+    // ---------------------------------------------------------------- every hour while Nova runs, and the popup
     private var resumed: java.lang.ref.WeakReference<Activity>? = null
     private val ticker = android.os.Handler(android.os.Looper.getMainLooper())
 
-    /** Follows which Nova screen is in front, and checks every 6 hours while Nova runs (the box often stays on Nova). */
+    /** Follows which Nova screen is in front, and checks every hour while Nova runs (the box often stays on Nova). */
     fun watch(app: android.app.Application) {
         app.registerActivityLifecycleCallbacks(object : android.app.Application.ActivityLifecycleCallbacks {
             override fun onActivityResumed(a: Activity) { resumed = java.lang.ref.WeakReference(a); ticker.postDelayed({ popupIfReady(a) }, 1500) }
@@ -118,14 +118,14 @@ object Updater {
         ticker.post(object : Runnable {
             override fun run() {
                 maybe(app) { resumed?.get()?.let { popupIfReady(it) } }
-                ticker.postDelayed(this, 30 * 60_000L)
+                ticker.postDelayed(this, 10 * 60_000L)
             }
         })
     }
 
     private var popupShowing = false
 
-    /** "New build found": ⬇ Download & install, or Later (asked again at the next 6-hour check). */
+    /** "New build found": ⬇ Download & install, or Later (asked again after an hour). */
     fun popupIfReady(a: Activity) {
         if (a is UpdateActivity || a.isFinishing || popupShowing) return
         val r = ready(a) ?: return
@@ -160,10 +160,11 @@ object Updater {
             progress("Checking GitHub…")
             val rel = JSONArray(get("https://api.github.com/repos/$REPO/releases?per_page=30").toString(Charsets.UTF_8))
             val legacy = Build.VERSION.SDK_INT < 24
+            val withTest = runCatching { (c.applicationContext as com.nova.iptv.NovaApp).storage.updatePre }.getOrDefault(true)
             var best: Triple<Int, org.json.JSONObject, Map<String, String>>? = null
             for (i in 0 until rel.length()) {
                 val r = rel.getJSONObject(i)
-                if (r.optBoolean("draft") || r.optBoolean("prerelease")) continue
+                if (r.optBoolean("draft") || (r.optBoolean("prerelease") && !withTest)) continue
                 val tag = r.optString("tag_name")
                 if (!tag.startsWith(TAG_PREFIX)) continue
                 val b = tag.removePrefix(TAG_PREFIX).toIntOrNull() ?: continue
@@ -343,7 +344,7 @@ object Updater {
     }
 }
 
-/** Once a day: check GitHub (works when the app is closed). */
+/** Every hour: check GitHub (works when the app is closed). */
 class UpdateJob : JobService() {
     override fun onStartJob(p: JobParameters?): Boolean {
         val app = applicationContext
