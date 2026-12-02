@@ -1651,7 +1651,7 @@ private fun MyBlockedContent() {
             SmallButton("＋ Add an address…", { adding = !adding })
         }
         if (adding) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            androidx.compose.material3.OutlinedTextField(newHost, { newHost = it.trim() }, singleLine = true, label = { Text("example.com") }, modifier = Modifier.weight(1f))
+            TvTextField(newHost, { newHost = it.trim() }, singleLine = true, label = { Text("example.com") }, modifier = Modifier.weight(1f))
             SmallButton("⛔ Block", {
                 val h = newHost.removePrefix("https://").removePrefix("http://").substringBefore('/').trim()
                 if (h.contains('.')) { AdBlock.block(h, ""); newHost = ""; adding = false }

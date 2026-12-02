@@ -228,7 +228,12 @@ fun FocusBox(
                     }
                 }
             )
-            .combinedClickable(onClick = click, onLongClick = onLongClick)
+            // A click / tap also gives this item the keyboard focus, so the remote's arrows continue from here
+            // (not from the first item on screen).
+            .combinedClickable(
+                onClick = { runCatching { selfFocus.requestFocus() }; click() },
+                onLongClick = onLongClick?.let { lc -> { runCatching { selfFocus.requestFocus() }; lc() } },
+            )
     ) {
         content(focused)
     }

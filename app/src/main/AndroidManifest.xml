@@ -244,6 +244,12 @@
             android:theme="@style/Theme.Nova.Player" />
 
         <activity
+            android:name=".player.VlcPlayerActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode"
+            android:exported="false"
+            android:theme="@style/Theme.Nova.Player" />
+
+        <activity
             android:name=".player.PlayWithActivity"
             android:exported="false"
             android:excludeFromRecents="true"

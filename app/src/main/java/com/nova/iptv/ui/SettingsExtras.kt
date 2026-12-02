@@ -157,11 +157,11 @@ object SettingsNumbers {
         "📺 Classic engine — Live TV buffer", "Rolling buffer", "Live stream format", "Films & series buffer",
         "🐈 CATWATCH", "Stream watchdog", "Channels that don't work",
         "Player selection", "↗ External players", "🌙 Night mode", "🎧 Bluetooth sound sync",
-        "● Recording", "⬛ Hide picture", "Built-in player", "Playback engine",
+        "● Recording", "⬛ Hide picture", "Built-in player", "Playback engine", "🎞 Second player — VLC engine",
         "Downloads", "Web browser",
         "Storage", "Drives", "File organisation", "Buffers",
         "Display", "Sorting", "Films & series view", "Live TV view", "📡 Receive from phones", "Start-up", "Remote control",
-        "Advanced", "Last problem & playback report", "Reset",
+        "🔑 Permissions & start-up", "Advanced", "Last problem & playback report", "Reset",
         "Updates",
     ).mapIndexed { i, k -> k to i + 1 }.toMap()
     val engine: Map<String, String> = mapOf(
@@ -1965,7 +1965,7 @@ private fun SpeedTestPart(vm: MainViewModel) {
         Text(if (vpnOn) "🔒 VPN connected" else "⚠ No VPN", fontWeight = FontWeight.Bold,
             color = if (vpnOn) MaterialTheme.colorScheme.primary else Color(0xFFFFD27A))
         Text(target?.let { "Film used for the test: ${it.title}" } ?: "Watch a film once (or add one to Favorites) — the test uses it.", fontSize = 12.sp)
-        androidx.compose.material3.OutlinedTextField(name, { name = it }, singleLine = true, label = { Text("Name (optional), e.g. France #12") }, modifier = Modifier.fillMaxWidth())
+        TvTextField(name, { name = it }, singleLine = true, label = { Text("Name (optional), e.g. France #12") }, modifier = Modifier.fillMaxWidth())
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             androidx.compose.material3.Button(onClick = {
                 val t = target ?: return@Button
@@ -1999,6 +1999,115 @@ private fun SpeedTestPart(vm: MainViewModel) {
             }
             Hint("A film needs about 4–8 Mbit/s (HD), 15+ Mbit/s (4K). Keep the fastest one for films in your VPN app.")
             OutlinedButton(onClick = { com.nova.iptv.data.SpeedTest.clear() }) { Text("Clear results") }
+        }
+    }
+}
+
+
+// =============================================================================== PERMISSIONS & START-UP
+
+@Composable
+fun PermissionsSettings(vm: MainViewModel) {
+    val ctx = LocalContext.current
+    val st = vm.appStorage
+    var tick by remember { mutableStateOf(0) }
+    var guided by remember { mutableStateOf(false) }
+    var boot by remember { mutableStateOf(st.startOnBoot) }
+    var vpnMode by remember { mutableStateOf(st.vpnMode) }
+    var vpnPkg by remember { mutableStateOf(st.vpnPkg) }
+    var pickVpn by remember { mutableStateOf(false) }
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    // Back from an Android screen: re-check; in the guided flow the next missing right opens by itself.
+    androidx.compose.runtime.DisposableEffect(lifecycle) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
+            if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                tick++
+                if (guided) {
+                    val next = com.nova.iptv.data.Rights.missing(ctx).firstOrNull()
+                    if (next == null) { guided = false; Toast.makeText(ctx, "✓ All permissions allowed", Toast.LENGTH_LONG).show() }
+                    else com.nova.iptv.data.Rights.open(ctx, next.id)
+                }
+            }
+        }
+        lifecycle.lifecycle.addObserver(obs)
+        onDispose { lifecycle.lifecycle.removeObserver(obs) }
+    }
+    val missing = remember(tick) { com.nova.iptv.data.Rights.missing(ctx) }
+    SettingsCard("🔑 Permissions & start-up", summary = if (missing.isEmpty()) "all allowed" else "${missing.size} missing") {
+        Hint("Nova works best with all of these allowed. Each button opens the exact Android screen; on it select Nova IPTV and switch it on, then press Back.")
+        if (missing.isNotEmpty()) OutlinedButton(onClick = {
+            guided = true
+            com.nova.iptv.data.Rights.open(ctx, missing.first().id)
+        }) { Text("▶ Allow all, step by step (${missing.size})") }
+        com.nova.iptv.data.Rights.all.forEach { r ->
+            val ok = com.nova.iptv.data.Rights.allowed(ctx, r.id).also { tick }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(if (ok) "✓" else "✕", color = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+                Column(Modifier.weight(1f)) {
+                    Text(r.title, fontWeight = FontWeight.Medium)
+                    Text(r.why, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (!ok) SmallButton("Allow", { if (!com.nova.iptv.data.Rights.open(ctx, r.id)) Toast.makeText(ctx, "Open Android Settings › Apps › Nova IPTV", Toast.LENGTH_LONG).show() })
+            }
+        }
+        Text("🚀 Start with the box", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
+        Text("Open Nova when the box starts", fontWeight = FontWeight.Medium)
+        ChoiceRow(listOf("off" to "Off", "on" to "On"), if (boot) "on" else "off") {
+            boot = it == "on"; st.startOnBoot = boot
+            if (boot && !com.nova.iptv.data.Rights.allowed(ctx, "overlay")) com.nova.iptv.data.Rights.open(ctx, "overlay")
+        }
+        Text("VPN at start", fontWeight = FontWeight.Medium)
+        ChoiceRow(
+            listOf("off" to "Off", "open" to "VPN app first, then Nova", "warn" to "Only warn me"),
+            vpnMode,
+        ) { vpnMode = it; st.vpnMode = it }
+        Hint("Android doesn't let Nova press “Connect” in another VPN app. “VPN app first”: at a box start Nova opens your VPN app, waits up to 30 s until the VPN is up, then returns to Nova — this works if your VPN app connects by itself when opened (check its own auto-connect and battery “no restrictions”). “Only warn me”: a popup with “Open VPN app”.")
+        if (vpnMode != "off") {
+            val names = remember(tick) { com.nova.iptv.player.Vpn.allVpnApps(ctx) }
+            val cur = names.firstOrNull { it.first == vpnPkg }?.second ?: names.firstOrNull()?.second ?: "none found"
+            OutlinedButton(onClick = { pickVpn = true }) { Text("🔒 VPN app: $cur  ▸") }
+        }
+        Text("Last box start: " + com.nova.iptv.data.BootInfo.get(ctx).also { tick }, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (pickVpn) {
+            val apps = com.nova.iptv.player.Vpn.allVpnApps(ctx)
+            AlertDialog(
+                onDismissRequest = { pickVpn = false },
+                title = { Text("VPN app to open at start") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (apps.isEmpty()) Text("No VPN app found on this device.")
+                        apps.forEach { (pkg, name) -> OutlinedButton(onClick = { vpnPkg = pkg; st.vpnPkg = pkg; pickVpn = false }) { Text("🔒 $name") } }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { pickVpn = false }) { Text("Close") } },
+            )
+        }
+    }
+}
+
+
+// =============================================================================== 🎞 SECOND PLAYER — VLC ENGINE
+
+@Composable
+fun VlcSettings(vm: MainViewModel) {
+    val st = vm.appStorage
+    var version by remember { mutableStateOf(0) }
+    SettingsCard("🎞 Second player — VLC engine", summary = when (st.vlcMode) { "off" -> "off"; "auto" -> "button + automatic help"; else -> "only when I choose it" }) {
+        Hint("VLC (libVLC) is a free, very tolerant video engine. Use it when a stream or film does not play well with Nova's own engine.")
+        ChoiceRow(
+            listOf("off" to "Off", "button" to "Only when I choose it (button)", "auto" to "Also automatic help when a stream keeps failing"),
+            remember(version) { st.vlcMode },
+        ) { st.vlcMode = it; version++ }
+        Text("Decoding", fontWeight = FontWeight.Medium)
+        ChoiceRow(
+            listOf("hw" to "Hardware first, software if it fails", "sw" to "Always software"),
+            remember(version) { st.vlcDecode },
+        ) { st.vlcDecode = it; version++ }
+        Hint("The button “▶ Play with VLC engine” is in the player options menu. With automatic help, a popup “This stream keeps failing — Try with VLC?” appears (Yes after 10 s). Choose “Always use VLC for this channel” there to remember it.")
+        val n = remember(version) { st.vlcChannels.size }
+        if (n > 0) {
+            Text("$n channel(s) always play with VLC", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+            OutlinedButton(onClick = { st.vlcChannels = emptySet(); version++ }) { Text("Forget them") }
         }
     }
 }

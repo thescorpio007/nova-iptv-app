@@ -689,6 +689,7 @@ class PlayerActivity : ComponentActivity() {
                 "ℹ Video info" to { showVideoInfo() },
                 "♡ Favorite" to { toggleFavorite() },
                 "↗ External player" to { openExternal() },
+                "▶ Play with VLC engine" to { openVlc(false) },
                 "📺 Play on TV" to { sendToTv() },
                 "⟲ Rotate" to { rotateNow() },
             ),
@@ -696,6 +697,7 @@ class PlayerActivity : ComponentActivity() {
         if (!PlayerUi.compact(this)) vod.extraViews["⟲ Rotate"]?.visibility = View.GONE
         listOf("⏮ From start", "⏭ Newest", "■ Stop rec").forEach { vod.extraViews[it]?.visibility = View.GONE }
         if (com.nova.iptv.data.Cast.isTv(this)) vod.extraViews["📺 Play on TV"]?.visibility = View.GONE
+        if (app.storage.vlcMode == "off") vod.extraViews["▶ Play with VLC engine"]?.visibility = View.GONE
         vod.addBottomView(linkLine())
         // Keep the controls clear of the camera cut-out.
         androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(vod.view) { v, insets ->
@@ -921,6 +923,8 @@ class PlayerActivity : ComponentActivity() {
             DownloadCenter.get(rec.id)?.let { d -> LiveRec.playItem(d, recStartAt)?.let { item = it } }
         }
         recStartAt = PlayItem.START_NEWEST
+        if (app.storage.vlcMode != "off" && item.saved.key in app.storage.vlcChannels && !item.temporary &&
+            VlcPlayerActivity.open(this, item, app.storage.vlcDecode == "hw", 0L)) { finish(); return }
         if (!quiet && current != null && current?.url != item.url) keepFilmIfWanted(current)
         current = item
         // ● Another live channel while a recording runs: both share your line (asked once per recording).
@@ -3160,6 +3164,31 @@ class PlayerActivity : ComponentActivity() {
         if (ExternalPlayer.open(this, item, pkg)) finish()
     }
 
+    /** 🎞 Hand the channel / film to the VLC engine (Nova's own connection is released first: one connection only). */
+    private fun openVlc(remember: Boolean) {
+        val item = current ?: return
+        if (remember) app.storage.vlcChannels = app.storage.vlcChannels + item.saved.key
+        saveResumePosition()
+        val pos = if (item.isLive) 0L else (player?.currentPosition ?: 0L)
+        player?.stop()
+        if (VlcPlayerActivity.open(this, item, app.storage.vlcDecode == "hw", pos)) finish()
+        else Toast.makeText(this, "VLC engine is not available", Toast.LENGTH_LONG).show()
+    }
+
+    /** 🎞 A stream keeps failing: offer the VLC engine (10 s, default Yes). */
+    private fun offerVlc(item: PlayItem) {
+        if (isFinishing || current?.saved?.key != item.saved.key) return
+        RecPopups.choose(
+            this, "⚠ This stream keeps failing", "Try with VLC?\n“${item.title}”",
+            listOf(
+                RecPopups.Choice("▶ Yes, try with VLC") { openVlc(false) },
+                RecPopups.Choice("No") { },
+                RecPopups.Choice("★ Always use VLC for this channel") { openVlc(true) },
+            ),
+            default = 0,
+        ) { openVlc(false) }
+    }
+
     private fun downloadCurrent() {
         val item = current ?: return
         val ext = item.downloadExt ?: return
@@ -4079,7 +4108,11 @@ class PlayerActivity : ComponentActivity() {
                 wdLiveFixes.clear()
                 val index = PlaybackQueue.index
                 val s = app.storage
-                if (escLevel >= 2 && s.watchdogOtherAccount && s.accounts.size > 1) {
+                if (escLevel >= 2 && s.vlcMode == "auto") {
+                    logHealth(item, "keeps getting stuck", "offered the VLC engine")
+                    handler.post { offerVlc(item) }
+                    "offered the VLC engine"
+                } else if (escLevel >= 2 && s.watchdogOtherAccount && s.accounts.size > 1) {
                     lifecycleScope.launch {
                         val other = runCatching { LiveCatalog.sameChannelElsewhere(app, item) }.getOrNull()
                         if (other != null && current?.saved?.key == item.saved.key) {

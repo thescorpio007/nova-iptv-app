@@ -164,7 +164,7 @@ private fun CastPanel(item: PlayItem, positionMs: Long, onSent: ((Boolean) -> Un
                 val tv = pairing!!
                 Text("🔐 Pair with ${tv.name}", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = GREEN)
                 Text("Your TV now shows a 4-digit code. Type it here. You only do this once for this TV; the links are then sent encrypted.", fontSize = 13.sp, color = Color(0xFF9FB3E0))
-                OutlinedTextField(
+                TvTextField(
                     code, { v -> code = v.filter { it.isDigit() }.take(4) },
                     label = { Text("Code shown on the TV") }, singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),

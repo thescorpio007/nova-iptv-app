@@ -14,13 +14,15 @@ class BootReceiver : BroadcastReceiver() {
         val storage = (context.applicationContext as com.nova.iptv.NovaApp).storage
         // ● A recording that was running when the box went off: continued only when chosen in Settings.
         runCatching { com.nova.iptv.download.LiveRec.onBoot(context) }
-        if (!storage.startOnBoot) return
+        if (!storage.startOnBoot) { com.nova.iptv.data.BootInfo.set(context, "box started · “Open Nova when the box starts” is off"); return }
         // Android 10+ lets an app open itself in the background only with "Display over other apps".
         if (Build.VERSION.SDK_INT >= 23 && !Settings.canDrawOverlays(context)) {
             android.util.Log.w("NovaTest", "BOOT start skipped: 'Display over other apps' not allowed")
+            com.nova.iptv.data.BootInfo.set(context, "✕ Nova could not open itself: “Display over other apps” is not allowed")
             return
         }
         android.util.Log.i("NovaTest", "BOOT opening Nova")
+        com.nova.iptv.data.BootInfo.set(context, "✓ Nova opened itself")
         context.startActivity(
             Intent(context, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)

@@ -154,6 +154,27 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null && intent?.getBooleanExtra(EXTRA_FROM_BOOT, false) == true) {
             android.widget.Toast.makeText(this, "Nova started with the box", android.widget.Toast.LENGTH_SHORT).show()
         }
+        if (savedInstanceState == null) {
+            val boot = intent?.getBooleanExtra(EXTRA_FROM_BOOT, false) == true
+            // VPN at start (Settings › Permissions & start-up).
+            runCatching { com.nova.iptv.player.VpnFirst.run(this, boot) }
+            // Missing Android rights: one short reminder (10 s, then "Remind me later").
+            if (!boot) lifecycleScope.launch {
+                kotlinx.coroutines.delay(4000)
+                val miss = com.nova.iptv.data.Rights.missing(this@MainActivity)
+                if (miss.isNotEmpty() && !com.nova.iptv.data.Rights.snoozed(this@MainActivity) && !isFinishing) {
+                    val dlg = android.app.AlertDialog.Builder(this@MainActivity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                        .setTitle("🔑 Nova needs ${miss.size} permission${if (miss.size > 1) "s" else ""}")
+                        .setMessage(miss.joinToString("\n") { "✕ " + it.title + " — " + it.why } + "\n\nSettings › Permissions & start-up lists them. (Remind me later in 10 s.)")
+                        .setPositiveButton("Open the list") { _, _ -> run { com.nova.iptv.ui.SettingsFold.open = "🔑 Permissions & start-up"; vm.setTab(com.nova.iptv.ui.Tab.SETTINGS) } }
+                        .setNegativeButton("Remind me later") { _, _ -> com.nova.iptv.data.Rights.snooze(this@MainActivity) }
+                        .setOnCancelListener { com.nova.iptv.data.Rights.snooze(this@MainActivity) }
+                        .create()
+                    dlg.show()
+                    window.decorView.postDelayed({ runCatching { if (dlg.isShowing) { dlg.dismiss(); com.nova.iptv.data.Rights.snooze(this@MainActivity) } } }, 10_000)
+                }
+            }
+        }
         if (savedInstanceState == null && intent?.action == ACTION_OPEN_WEB) { handleWebIntent(intent); autoPlayed = true }
         // Emulator test: switch the Live engine / use short files (only these two harmless settings).
         intent?.let { i ->
