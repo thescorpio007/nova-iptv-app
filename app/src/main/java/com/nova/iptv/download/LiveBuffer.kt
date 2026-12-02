@@ -490,7 +490,7 @@ class LiveBufferService : Service() {
                             LiveBuffer.refusedAccount = d.accountId
                             LiveBuffer.refusedAt = SystemClock.elapsedRealtime()
                             if (++LiveBuffer.refusedInRow == 1) runCatching {
-                                app.storage.addHealthEvent("${java.text.SimpleDateFormat("dd/MM HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date())}|${d.title}|provider refused the connection (HTTP 403) - waiting longer before trying again")
+                                app.storage.addHealthEvent("${java.text.SimpleDateFormat("dd/MM HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date())}|${d.title}|provider refused the connection (HTTP 403)")
                             }
                         }
                         if (!resp.isSuccessful) throw IOException("Server returned HTTP ${resp.code}")
@@ -546,10 +546,7 @@ class LiveBufferService : Service() {
                 }
                 if (!alive()) break
                 failures++
-                // A refusal (403) is not a glitch: hammering the provider every few seconds keeps it refusing. 10 s, 20 s … up to 60 s.
-                val waitMs = if (LiveBuffer.refusedInRow > 0) minOf(10_000L * LiveBuffer.refusedInRow, 60_000L) else minOf(500L * failures, 4000L)
-                LiveBuffer.refusedRetryAt = SystemClock.elapsedRealtime() + waitMs
-                if (LiveBuffer.refusedInRow > 0) Log.i("NovaTest", "LIVEBUF ${d.title}: refused (403) x${LiveBuffer.refusedInRow}, next try in ${waitMs / 1000} s")
+                val waitMs = minOf(500L * failures, 4000L) // unchanged: the same quick retry as before
                 try { Thread.sleep(waitMs) } catch (e: InterruptedException) { break }
             }
         } catch (e: Exception) {

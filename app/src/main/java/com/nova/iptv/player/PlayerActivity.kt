@@ -2128,8 +2128,6 @@ class PlayerActivity : ComponentActivity() {
             setOnClickListener { action() }
             (layoutParams as? LinearLayout.LayoutParams)?.setMargins(0, 0, dp(10), 0)
         }
-        val refusedHere = LiveBuffer.refusedNow(item.saved.accountId)
-        if (refusedHere) panel.addView(text("🚫 $server just refused the connection (403) — its other versions would be refused too.", 13f, 0xFFFF8A8A.toInt()).apply { setPadding(0, dp(2), 0, dp(6)) })
         similarCountdown = text("", 12f, 0xFFFFD08A.toInt()).apply { setPadding(0, dp(8), 0, 0); visibility = View.GONE }
         val stay = button("Stay on this one") { closeSimilar() }
         buttons.addView(stay)
@@ -2157,11 +2155,10 @@ class PlayerActivity : ComponentActivity() {
                 session?.action("similar: list didn't load (${res.exceptionOrNull()?.javaClass?.simpleName})")
                 return@launch
             }
-            val found = if (refusedHere) emptyList() else r.found
+            val found = r.found
             Log.i("NovaTest", "SIMILAR ${item.title} [${r.key}]: ${found.size} of ${r.searched} on $server")
             session?.action("similar “${r.key}”: ${found.size} found in ${r.searched}" + (other?.let { " · also on another server" } ?: ""))
             if (found.isEmpty()) {
-                if (refusedHere) { loading.text = if (other != null) "Use your other server below, or wait — Nova keeps trying." else "Nova keeps trying; the provider decides when to let you in."; return@launch }
                 loading.text = "Searched ${java.text.NumberFormat.getIntegerInstance().format(r.searched)} channels of $server for “${r.key}” — " +
                     "no other version." + (if (other == null && app.storage.accounts.size > 1) " Not on your other server either." else "")
                 return@launch
@@ -3923,7 +3920,7 @@ class PlayerActivity : ComponentActivity() {
         if (now - slowSince >= 20_000) session?.let { ss ->
             if (ss.result == "OK") { ss.result = "SLOW"; ss.note = "line too slow: ${mbit(arrivalBps)} of ${mbit(mediaBps)} Mbit/s" }
         }
-        if (now - slowSince >= 20_000 && s.liveSlowAction == "similar" && !item.temporary && !similarOpen && !LiveBuffer.refusedNow(item.saved.accountId) && slowSwitched.add(item.saved.key)) {
+        if (now - slowSince >= 20_000 && s.liveSlowAction == "similar" && !item.temporary && !similarOpen && slowSwitched.add(item.saved.key)) {
             slowSince = 0L
             showSimilar(auto = true)
             return
@@ -3953,9 +3950,8 @@ class PlayerActivity : ComponentActivity() {
     private fun refusalStatus(item: PlayItem) {
         val refused = item.isLive && LiveBuffer.refusedNow(item.saved.accountId, 90_000L)
         if (refused) {
-            val inS = ((LiveBuffer.refusedRetryAt - android.os.SystemClock.elapsedRealtime()) / 1000).coerceAtLeast(0)
             val server = app.storage.accounts.firstOrNull { it.id == item.saved.accountId }?.name ?: "The provider"
-            showStatus("🚫 $server refused this channel (403) — trying again in $inS s", transient = true)
+            showStatus("🚫 $server refused this channel (403) — Nova keeps trying", transient = true)
             refusalShown = true
         } else if (refusalShown) {
             refusalShown = false
