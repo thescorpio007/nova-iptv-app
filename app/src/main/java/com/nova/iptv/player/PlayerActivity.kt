@@ -795,7 +795,11 @@ class PlayerActivity : ComponentActivity() {
     private fun filmAheadMb(): Int = LiveBuffer.filmAheadMb(this, app.storage.readAheadMb)
 
     /** 📼 New engine › "When you close the film: keep it": the film you leave is finished in Downloads. */
+    /** ↗ The film was handed to an external player as a download: nothing more to "keep" (one connection only). */
+    private var skipKeep = false
+
     private fun keepFilmIfWanted(item: PlayItem?) {
+        if (skipKeep) return
         val it = item ?: return
         if (it.isLive || it.isLocal || it.catchup || it.temporary || it.downloadId != null) return
         val ext = it.downloadExt ?: return
@@ -2346,7 +2350,7 @@ class PlayerActivity : ComponentActivity() {
         player?.stop()
         val pkg = app.storage.failApp.takeIf { it != "ask" && it != "none" }
         Log.i("NovaTest", "OTHER APP open ${item.title} in ${pkg ?: "chooser"}")
-        if (ExternalPlayer.open(this, item, pkg)) finish()
+        if (ExternalPlayer.open(this, item, pkg)) { skipKeep = true; finish() }
     }
 
     private fun cancelTimers() {

@@ -92,9 +92,8 @@ class ReadAheadBuffer(
     private val thread = Thread({ runLoop() }, "nova-readahead").apply { isDaemon = true }
 
     fun start() {
-        // Clearing the old segments (up to 1000 MB) on the screen's thread froze Nova (ANR): set them aside, delete in the background.
-        clearAsync(dir)
-        dir.mkdirs()
+        // Nothing touches the drive on the screen's thread (a slow exFAT USB drive froze Nova for 5 s: ANR, even the
+        // rename): the clean-up and the folder are made by the download thread, before its first byte.
         thread.start()
     }
 
@@ -204,6 +203,8 @@ class ReadAheadBuffer(
     // ------------------------------------------------------------------ downloader
 
     private fun runLoop() {
+        runCatching { clearAsync(dir) }
+        runCatching { dir.mkdirs() }
         while (true) {
             val target: Long = lock.withLock {
                 while (true) {
