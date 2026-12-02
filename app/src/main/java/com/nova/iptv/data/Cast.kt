@@ -127,6 +127,8 @@ object Cast {
     @Volatile var dlUrl: String? = null
     /** True while the question box is up and a video sent by another device is loading behind it (it starts on Accept). */
     @Volatile var holding = false
+    /** Set when a video sent by another device could not be opened here (the sender's remote shows it, with a way to retry). */
+    @Volatile var castError: String? = null
 
     /** What the TV plays for a phone (the phone's remote shows it). */
     data class Now(val title: String, val pos: Long, val dur: Long, val playing: Boolean)
@@ -206,6 +208,7 @@ object Cast {
                     "/cast/status" -> 200 to (now?.let {
                         JSONObject().put("title", it.title).put("pos", it.pos).put("dur", it.dur).put("playing", it.playing)
                     } ?: JSONObject().put("idle", true)).also { j ->
+                        castError?.let { j.put("error", it) }
                         dlUrl?.let { u -> com.nova.iptv.download.DownloadCenter.items.value.firstOrNull { it.url == u }?.let { d ->
                             j.put("dl", if (d.totalBytes > 0) (d.doneBytes * 100 / d.totalBytes).toInt().coerceIn(0, 100) else 0).put("dlState", d.status.toString())
                         } }
@@ -279,6 +282,7 @@ object Cast {
     }
 
     fun playHere(o: JSONObject, from: String) {
+        castError = null
         val url = o.optString("url")
         if (url.isBlank()) return
         val live = o.optBoolean("live")
@@ -559,13 +563,13 @@ object Cast {
      * What is sent for [item]: the link (with the site details it needs), or — for a video on this phone — the
      * address where the phone serves it. Second = what went wrong.
      */
-    fun payload(item: PlayItem, positionMs: Long, action: String = "play"): Pair<JSONObject?, String?> {
+    fun payload(item: PlayItem, positionMs: Long, action: String = "play", source: String = "link"): Pair<JSONObject?, String?> {
         val st = (app as NovaApp).storage
         var url = item.url
         var stream = false
         if (url.startsWith("nova-dl://")) {
             val d = item.downloadId?.let { com.nova.iptv.download.DownloadCenter.get(it) }?.takeIf { it.kind != "livebuffer" }
-            if (d != null && action == "play") {
+            if (d != null && source == "stream" && action == "play") {
                 // 📤 A film still downloading (or finished) here: this device serves what is saved so far, growing — the
                 // other device plays it as it arrives; only this device talks to the provider.
                 val s = if (d.status == DownloadStatus.DONE && java.io.File(d.path).exists()) serve(d.path, item.title) else serveDownload(d)

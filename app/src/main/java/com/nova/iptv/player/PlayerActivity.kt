@@ -1649,6 +1649,8 @@ class PlayerActivity : ComponentActivity() {
         }
 
         override fun onPlayerError(error: PlaybackException) {
+            // Sent by another device and never started: tell its remote (it can offer to stream from itself instead).
+            if (castFrom != null && !everReady) com.nova.iptv.data.Cast.castError = (error.errorCodeName ?: "error").removePrefix("ERROR_CODE_").lowercase().replace('_', ' ')
             scheduleReconnect(error)
         }
     }

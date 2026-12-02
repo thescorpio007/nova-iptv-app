@@ -124,12 +124,20 @@ private fun CastPanel(item: PlayItem, positionMs: Long, onSent: ((Boolean) -> Un
     var action by remember { mutableStateOf("play") }
     var waitingFor by remember { mutableStateOf<String?>(null) }
     val canChoose = !item.isLive && !item.isLocal
+    // A film downloading (or downloaded) on this device: it can be streamed from here, or only its link is sent.
+    val dl = remember(item) {
+        item.downloadId?.takeIf { item.url.startsWith("nova-dl://") }
+            ?.let { com.nova.iptv.download.DownloadCenter.get(it) }?.takeIf { it.kind != "livebuffer" }
+    }
+    val canStream = dl != null
+    var source by remember { mutableStateOf(if (dl != null) "stream" else "link") }
+    fun effAction() = if (!canChoose) "play" else if (canStream && source == "stream") "play" else action
 
     fun send(tv: Cast.Tv) {
         if (busy) return
         busy = true; message = null; countdown = -1; waitingFor = tv.name
         scope.launch {
-            val (payload, problem) = Cast.payload(item, if (continueAt) positionMs else 0, if (canChoose) action else "play")
+            val (payload, problem) = Cast.payload(item, if (continueAt) positionMs else 0, effAction(), source)
             if (payload == null) { busy = false; waitingFor = null; message = problem; return@launch }
             val r = Cast.play(tv, payload)
             waitingFor = null
@@ -138,7 +146,7 @@ private fun CastPanel(item: PlayItem, positionMs: Long, onSent: ((Boolean) -> Un
                     if (payload.optBoolean("stream")) CastService.start(context)
                     hiddenNote = r == "ok-hidden"
                     playingOn = tv
-                    if (action != "download" || !canChoose) onSent?.invoke(stopPhone)
+                    if (effAction() != "download") onSent?.invoke(stopPhone)
                 }
                 "pair" -> {
                     val err = Cast.askPair(tv)
@@ -165,7 +173,9 @@ private fun CastPanel(item: PlayItem, positionMs: Long, onSent: ((Boolean) -> Un
     Panel {
         val on = playingOn
         when {
-            on != null -> RemotePanel(item, on, hiddenNote, if (canChoose) action else "play", onClose)
+            on != null -> RemotePanel(item, on, hiddenNote, effAction(), onClose,
+                canRetryStream = canStream && source == "link",
+                onRetryStream = { source = "stream"; action = "play"; playingOn = null; send(on) })
             pairing != null -> {
                 val tv = pairing!!
                 Text("🔐 Pair with ${tv.name}", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = GREEN)
@@ -198,6 +208,18 @@ private fun CastPanel(item: PlayItem, positionMs: Long, onSent: ((Boolean) -> Un
                 Text("📤 Send to a device", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = GREEN)
                 Text(item.title, fontSize = 14.sp, maxLines = 1)
                 Text("Only the link is sent — the video itself stays where it is.", fontSize = 12.sp, color = Color(0xFF9FB3E0))
+                if (canStream && dl != null) {
+                    Text(
+                        if (dl.status == com.nova.iptv.data.DownloadStatus.DONE) "✔ Downloaded on this device"
+                        else "⬇ Still downloading on this device" + (if (dl.totalBytes > 0) " · ${(dl.doneBytes * 100 / dl.totalBytes).coerceIn(0, 100)} %" else ""),
+                        fontSize = 12.sp, color = Color(0xFF9FB3E0),
+                    )
+                    Text("How should it get there?", fontSize = 13.sp, color = Color(0xFF9FB3E0))
+                    ChoiceLine("📡  Stream from this device", source == "stream") { source = "stream"; action = "play"; countdown = -1 }
+                    Text("What is already downloaded plays there and keeps growing — works even when the link does not. This device must stay on, on the same Wi-Fi.", fontSize = 11.sp, color = Color(0xFF9FB3E0))
+                    ChoiceLine("🔗  Send the link", source == "link") { source = "link"; countdown = -1 }
+                    Text("Only the link is sent; the other device loads it itself (some links work only here).", fontSize = 11.sp, color = Color(0xFF9FB3E0))
+                }
                 Text("Nova devices on this Wi-Fi (found automatically):", fontSize = 13.sp, color = Color(0xFF9FB3E0))
                 val list = tvs
                 when {
@@ -228,9 +250,10 @@ private fun CastPanel(item: PlayItem, positionMs: Long, onSent: ((Boolean) -> Un
                 }
                 if (canChoose) {
                     Text("What should it do there? (you decide)", fontSize = 13.sp, color = Color(0xFF9FB3E0))
-                    ChoiceLine("▶  Play now", action == "play") { action = "play"; countdown = -1 }
-                    ChoiceLine("⬇▶  Download & play", action == "play_dl") { action = "play_dl"; countdown = -1 }
-                    ChoiceLine("⬇  Download only", action == "download") { action = "download"; countdown = -1 }
+                    ChoiceLine("▶  Play now", effAction() == "play") { action = "play"; countdown = -1 }
+                    val linkOnly = canStream && source == "stream"
+                    ChoiceLine("⬇▶  Download & play" + (if (linkOnly) " — needs “Send the link”" else ""), action == "play_dl" && !linkOnly, enabled = !linkOnly) { action = "play_dl"; countdown = -1 }
+                    ChoiceLine("⬇  Download only" + (if (linkOnly) " — needs “Send the link”" else ""), action == "download" && !linkOnly, enabled = !linkOnly) { action = "download"; countdown = -1 }
                 }
                 if (!item.isLive && positionMs > 10_000 && (!canChoose || action != "download")) {
                     CheckLine("Continue at ${clock(positionMs)} there", continueAt) { continueAt = it; countdown = -1 }
@@ -254,13 +277,13 @@ private fun CastPanel(item: PlayItem, positionMs: Long, onSent: ((Boolean) -> Un
 }
 
 @Composable
-private fun ChoiceLine(label: String, selected: Boolean, onPick: () -> Unit) {
-    FocusBox(onClick = onPick, modifier = Modifier.fillMaxWidth()) { f ->
+private fun ChoiceLine(label: String, selected: Boolean, enabled: Boolean = true, onPick: () -> Unit) {
+    FocusBox(onClick = { if (enabled) onPick() }, modifier = Modifier.fillMaxWidth()) { f ->
         Text(
             (if (selected) "◉  " else "○  ") + label,
             modifier = Modifier.fillMaxWidth().background(if (f) Color(0x33FFFFFF) else Color.Transparent, RoundedCornerShape(8.dp)).padding(6.dp),
             fontSize = 15.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-            color = if (selected) GREEN else Color.White,
+            color = if (!enabled) Color(0xFF6D7BA3) else if (selected) GREEN else Color.White,
         )
     }
 }
@@ -278,7 +301,10 @@ private fun CheckLine(label: String, checked: Boolean, onChange: (Boolean) -> Un
 
 /** The phone as a remote while the TV plays: position, ⏸, −30 s, +30 s, ■ Stop. */
 @Composable
-private fun RemotePanel(item: PlayItem, tv: Cast.Tv, hiddenNote: Boolean, action: String, onClose: () -> Unit) {
+private fun RemotePanel(
+    item: PlayItem, tv: Cast.Tv, hiddenNote: Boolean, action: String, onClose: () -> Unit,
+    canRetryStream: Boolean = false, onRetryStream: () -> Unit = {},
+) {
     val scope = rememberCoroutineScope()
     val context = androidx.compose.ui.platform.LocalContext.current
     var pos by remember { mutableStateOf(0L) }
@@ -286,6 +312,7 @@ private fun RemotePanel(item: PlayItem, tv: Cast.Tv, hiddenNote: Boolean, action
     var playing by remember { mutableStateOf(true) }
     var ended by remember { mutableStateOf(false) }
     var dl by remember { mutableStateOf(-1) }
+    var failed by remember { mutableStateOf<String?>(null) }
     val downloadOnly = action == "download"
     val streaming by Cast.streaming.collectAsStateWithLifecycle()
     LaunchedEffect(tv.id) {
@@ -293,6 +320,7 @@ private fun RemotePanel(item: PlayItem, tv: Cast.Tv, hiddenNote: Boolean, action
         while (true) {
             val s = Cast.status(tv)
             if (s != null && s.has("dl")) dl = s.optInt("dl", -1)
+            failed = if (s != null && s.has("error")) s.optString("error").ifBlank { "could not open it" } else null
             if (s != null && !s.optBoolean("idle")) {
                 idle = 0
                 pos = s.optLong("pos"); dur = s.optLong("dur"); playing = s.optBoolean("playing", true)
@@ -304,7 +332,14 @@ private fun RemotePanel(item: PlayItem, tv: Cast.Tv, hiddenNote: Boolean, action
     Text(if (downloadOnly) "✔ ${tv.name} accepted — downloading" else "📡 Playing on ${tv.name}", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = GREEN)
     Text(item.title, fontSize = 14.sp, maxLines = 2)
     if (hiddenNote) Text("Nova couldn't come to the front on the TV: open Nova there (or allow it “Display over other apps” in the TV's settings).", fontSize = 12.sp, color = Color(0xFFFFD27A))
-    if (ended) Text("${tv.name} has stopped playing it.", fontSize = 13.sp, color = Color(0xFF9FB3E0))
+    failed?.let { err ->
+        Text("⚠ It did not play on ${tv.name}: $err", fontSize = 13.sp, color = Color(0xFFFFB4A8))
+        if (canRetryStream) {
+            Text("The link may only work on this device. Try again, streamed from this device?", fontSize = 12.sp, color = Color(0xFF9FB3E0))
+            WideButton("📡 Stream from this device", primary = true, onClick = onRetryStream)
+        }
+    }
+    if (ended && failed == null) Text("${tv.name} has stopped playing it.", fontSize = 13.sp, color = Color(0xFF9FB3E0))
     if (dl >= 0) {
         LinearProgressIndicator(progress = { dl / 100f }, modifier = Modifier.fillMaxWidth())
         Text("⬇ Downloading on ${tv.name}: $dl %", fontSize = 13.sp, color = Color(0xFF9FB3E0))
