@@ -157,7 +157,7 @@ object SettingsNumbers {
         "📺 Classic engine — Live TV buffer", "Rolling buffer", "Live stream format", "Films & series buffer",
         "🐈 CATWATCH", "Stream watchdog", "Channels that don't work",
         "Player selection", "↗ External players", "🌙 Night mode", "🎧 Bluetooth sound sync",
-        "● Recording", "⬛ Hide picture", "Built-in player", "Playback engine", "🎞 Second player — VLC engine",
+        "● Recording", "⬛ Hide picture", "Built-in player", "Playback engine",
         "Downloads", "Web browser",
         "Storage", "Drives", "File organisation", "Buffers",
         "Display", "Sorting", "Films & series view", "Live TV view", "📡 Receive from phones", "Start-up", "Remote control",
@@ -2085,29 +2085,3 @@ fun PermissionsSettings(vm: MainViewModel) {
     }
 }
 
-
-// =============================================================================== 🎞 SECOND PLAYER — VLC ENGINE
-
-@Composable
-fun VlcSettings(vm: MainViewModel) {
-    val st = vm.appStorage
-    var version by remember { mutableStateOf(0) }
-    SettingsCard("🎞 Second player — VLC engine", summary = when (st.vlcMode) { "off" -> "off"; "auto" -> "button + automatic help"; else -> "only when I choose it" }) {
-        Hint("VLC (libVLC) is a free, very tolerant video engine. Use it when a stream or film does not play well with Nova's own engine.")
-        ChoiceRow(
-            listOf("off" to "Off", "button" to "Only when I choose it (button)", "auto" to "Also automatic help when a stream keeps failing"),
-            remember(version) { st.vlcMode },
-        ) { st.vlcMode = it; version++ }
-        Text("Decoding", fontWeight = FontWeight.Medium)
-        ChoiceRow(
-            listOf("hw" to "Hardware first, software if it fails", "sw" to "Always software"),
-            remember(version) { st.vlcDecode },
-        ) { st.vlcDecode = it; version++ }
-        Hint("The button “▶ Play with VLC engine” is in the player options menu. With automatic help, a popup “This stream keeps failing — Try with VLC?” appears (Yes after 10 s). Choose “Always use VLC for this channel” there to remember it.")
-        val n = remember(version) { st.vlcChannels.size }
-        if (n > 0) {
-            Text("$n channel(s) always play with VLC", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
-            OutlinedButton(onClick = { st.vlcChannels = emptySet(); version++ }) { Text("Forget them") }
-        }
-    }
-}

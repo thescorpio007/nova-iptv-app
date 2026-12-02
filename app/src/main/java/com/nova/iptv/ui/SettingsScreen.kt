@@ -395,7 +395,7 @@ fun SettingsScreen(vm: MainViewModel) {
         }
 
         }
-        // Settings grouped by use, numbered 1–40 (the numbers are permanent; on a TV: two columns).
+        // Settings grouped by use, numbered 1–39 (the numbers are permanent; on a TV: two columns).
         val groups: List<Pair<String, @Composable () -> Unit>> = listOf(
             "👤  ACCOUNTS & SAFETY" to { accountsCard(); BackupSettings(vm); ParentalSettings(vm); VpnSettings(vm) },
             "📡  STREAMING ENGINES" to {
@@ -405,7 +405,7 @@ fun SettingsScreen(vm: MainViewModel) {
             },
             "▶  PLAYER" to {
                 SettingsSubHeader("🔊 PLAYER & SOUND"); PlayerSettings(vm, 1)
-                SettingsSubHeader("🎞 PLAYBACK & RECORDING"); PlayerSettings(vm, 2); engineCard(); VlcSettings(vm)
+                SettingsSubHeader("🎞 PLAYBACK & RECORDING"); PlayerSettings(vm, 2); engineCard()
             },
             "🎬  FILMS & DOWNLOADS" to { DownloadSettings(vm); WebSettings() },
             "💾  STORAGE" to { StorageSettings(vm); BuffersSummary() },
@@ -653,15 +653,5 @@ private fun UpdatesCard() {
         Text(com.nova.iptv.Updater.status(context).ifBlank { "Checked every 6 hours from GitHub; a popup offers a new build. Signature, SHA-256 and signing key are verified before installing." },
             color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
         OutlinedButton(onClick = { context.startActivity(Intent(context, com.nova.iptv.UpdateActivity::class.java)) }) { Text("⬆ Check for updates") }
-        var lic by remember { mutableStateOf(false) }
-        Text("Video engine VLC (libVLC) — © VideoLAN and contributors · LGPL 2.1",
-            color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
-        OutlinedButton(onClick = { lic = true }) { Text("View licence") }
-        if (lic) androidx.compose.material3.AlertDialog(
-            onDismissRequest = { lic = false },
-            confirmButton = { androidx.compose.material3.TextButton(onClick = { lic = false }) { Text("Close") } },
-            title = { Text("VLC (libVLC) licence") },
-            text = { Text("libVLC is © VideoLAN and contributors, free software under the GNU Lesser General Public License 2.1 (LGPL 2.1). Nova uses it unmodified as a separate library. Source code and the full licence: https://www.videolan.org/vlc/libvlc.html and https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html", fontSize = 13.sp) },
-        )
     }
 }

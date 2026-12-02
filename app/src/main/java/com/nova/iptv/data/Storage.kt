@@ -591,22 +591,6 @@ class Storage(context: Context) {
         get() = prefs.getString("vpn_pkg", "") ?: ""
         set(value) = prefs.edit().putString("vpn_pkg", value).apply()
 
-    // ---- 🎞 VLC engine (second player)
-    /** "off" / "button" (only when chosen) / "auto" (also offered when a stream keeps failing). */
-    var vlcMode: String
-        get() = prefs.getString("vlc_mode", "button") ?: "button"
-        set(value) = prefs.edit().putString("vlc_mode", value).apply()
-
-    /** "hw" = hardware first, software if it fails; "sw" = always software. */
-    var vlcDecode: String
-        get() = prefs.getString("vlc_decode", "hw") ?: "hw"
-        set(value) = prefs.edit().putString("vlc_decode", value).apply()
-
-    /** Channels that always play with the VLC engine. */
-    var vlcChannels: Set<String>
-        get() = prefs.getStringSet("vlc_channels", emptySet()) ?: emptySet()
-        set(value) = prefs.edit().putStringSet("vlc_channels", value).apply()
-
     // ---- ⬛ Hide picture
     /** "skip" (black 2 s, then jump ahead by the rest of the hide time), "wait" (black until the time is over) or "stay" (until OK). */
     var hideMode: String

@@ -12,8 +12,6 @@ val legacy = (project.findProperty("legacy") as String?) == "true"
 android {
     namespace = "com.nova.iptv"
     compileSdk = 35
-    // The emulator (x86) does not need the VLC engine: keeps the APK smaller; VLC use is guarded.
-    packaging { jniLibs { excludes += listOf("**/x86/libvlc*.so", "**/x86_64/libvlc*.so") } }
 
     defaultConfig {
         applicationId = "com.nova.iptv"
@@ -84,8 +82,6 @@ android {
 }
 
 dependencies {
-    // 🎞 Optional second video engine (VLC, LGPL 2.1)
-    implementation("org.videolan.android:libvlc-all:3.6.0")
     val composeBom = platform("androidx.compose:compose-bom:2024.12.01")
     implementation(composeBom)
     implementation("androidx.compose.ui:ui")
