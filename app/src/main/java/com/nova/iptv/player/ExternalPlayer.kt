@@ -107,6 +107,31 @@ object ExternalPlayer {
     }
 
     fun open(context: Context, item: PlayItem, packageName: String?): Boolean {
+        // ↗ Through Nova: its buffer downloads (one connection), the player reads a local address.
+        if (packageName != null && ExternalBridge.eligible(context, item)) {
+            Toast.makeText(context, "Preparing… Nova feeds the player (one connection)", Toast.LENGTH_SHORT).show()
+            ExternalBridge.prepare(context, item) { local, mime ->
+                if (local != null) launch(context, item, packageName, local, mime) else openDirect(context, item, packageName)
+            }
+            return true
+        }
+        return openDirect(context, item, packageName)
+    }
+
+    private fun launch(context: Context, item: PlayItem, packageName: String, uri: Uri, mime: String): Boolean {
+        val intent = Intent(Intent.ACTION_VIEW)
+            .setDataAndType(uri, mime)
+            .putExtra("title", item.title)
+            .putExtra(Intent.EXTRA_TITLE, item.title)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            .setPackage(packageName)
+        return try { context.startActivity(intent); true } catch (e: Exception) {
+            ExternalBridge.stop(context)
+            Toast.makeText(context, "Could not open the player", Toast.LENGTH_LONG).show(); false
+        }
+    }
+
+    private fun openDirect(context: Context, item: PlayItem, packageName: String?): Boolean {
         val uri = when {
             item.url.startsWith("file:") -> fileUri(context, File(Uri.parse(item.url).path ?: return false))
             item.url.startsWith("/") -> fileUri(context, File(item.url))

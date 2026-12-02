@@ -658,6 +658,11 @@ class Storage(context: Context) {
         get() = prefs.getStringSet("ext_shown", emptySet())?.toSet() ?: emptySet()
         set(value) = prefs.edit().putStringSet("ext_shown", value).apply()
 
+    /** ↗ External players read from Nova's own buffer (one connection) instead of the provider's address. */
+    var extBridge: Boolean
+        get() = prefs.getBoolean("ext_bridge", true)
+        set(value) = prefs.edit().putBoolean("ext_bridge", value).apply()
+
     /** ↗ External player: "ask" (Nova's "Play with…" list) or "first" (always the 1st one of your list). */
     var extMode: String
         get() = prefs.getString("ext_mode", "ask") ?: "ask"

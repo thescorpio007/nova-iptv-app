@@ -281,6 +281,11 @@
         </receiver>
 
         <service
+            android:name=".player.BridgeService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <service
             android:name=".download.LiveBufferService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />

@@ -1686,6 +1686,10 @@ private fun ExternalPlayersCard() {
         }
         Text("When I press ↗ External player", fontWeight = FontWeight.Medium)
         ChoiceRow(listOf("ask" to "Ask me (my list)", "first" to "Always the 1st one"), mode) { mode = it; st.extMode = it }
+        Text("Where the external player gets the video", fontWeight = FontWeight.Medium)
+        var bridge by remember { mutableStateOf(st.extBridge) }
+        ChoiceRow(listOf("on" to "From Nova (one connection, Nova's buffer)", "off" to "Directly from the provider"), if (bridge) "on" else "off") { bridge = it == "on"; st.extBridge = bridge }
+        Hint("From Nova: Nova downloads with its own buffer settings and gives the player a local address (this box only), so the player doesn't get stuck on a slow provider. Live TV in .ts and films are fed this way; HLS (.m3u8) lists use the direct link.")
     }
 }
 
