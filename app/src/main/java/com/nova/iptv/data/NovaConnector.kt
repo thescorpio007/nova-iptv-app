@@ -215,6 +215,12 @@ object NovaConnector {
                 if (text.isNotBlank()) put("iptv/$d/record.log", clean(text), "Nova IPTV $d record ($why)")
             }
             if (sendReport) {
+                // The last "problem" files (crash / not-responding traces) so the cause of a freeze can be read.
+                val probs = runCatching {
+                    File(Folders.keepDir(app, "Logs").path).listFiles { f -> f.name.startsWith("problem-") && f.name.endsWith(".txt") }
+                        ?.sortedByDescending { it.name }?.take(3).orEmpty()
+                }.getOrDefault(emptyList())
+                if (probs.isNotEmpty()) put("iptv/$d/problems.txt", clean(probs.joinToString("\n\n") { "=== ${it.name} ===\n" + it.readText().take(8000) }), "Nova IPTV $d problems ($why)")
                 val settings = "accounts ${st.accounts.size} · watchdog ${if (st.watchdog) st.watchdogMode else "off"} · live format ${st.liveFormat}"
                 val rep = PlaybackLog.report(app, 3, settings, if (sendHealth) st.healthLog else emptyList())
                 put("iptv/$d/report.txt", clean(rep), "Nova IPTV $d playback report ($why)")
