@@ -22,7 +22,7 @@ namespace Nova.App
     /// and run a few fixed tests. Off until switched on. Same relay layout as the Android app:
     ///   iptv/&lt;device&gt;/status.md, report.txt, record.log   — uploaded here (links, passwords, account names removed)
     ///   iptv/requests/&lt;id&gt;.json                           — written by Claude: cmd = report | play | devices
-    ///   iptv/results/&lt;id&gt;-&lt;device&gt;.md                     — written here after the test
+    ///   iptv/responses/&lt;id&gt;.md                            — written here after the test (the request file is then deleted)
     /// Only those three commands exist; each is shown to the user first (Accept / Decline; no answer = Decline).
     /// Requests are read only while Nova is open.
     /// </summary>
@@ -256,18 +256,21 @@ namespace Nova.App
                     if (o == null) { Handled(id); continue; }
                     var target = ((string)o["device"] ?? "").ToLowerInvariant();
                     if (target.Length > 0 && target != _device) continue;
-                    var cmd = (string)o["cmd"] ?? "";
+                    var args = o["args"] as JObject ?? new JObject();
+                    var cmd = (string)o["cmd"] ?? (string)o["tool"] ?? "";
                     if (cmd != "report" && cmd != "play" && cmd != "devices")
                     {
                         Handled(id);
                         await Result(id, "❌ Not allowed: “" + (cmd.Length > 30 ? cmd.Substring(0, 30) : cmd) + "”. Only report, play and devices exist.");
+                        await Finish(name, (string)f["sha"]);
                         continue;
                     }
                     Handled(id);
-                    var ch = (string)o["channel"] ?? "";
+                    var ch = (string)o["channel"] ?? (string)args["channel"] ?? "";
                     if (ch.Length > 60) ch = ch.Substring(0, 60);
-                    int secs = o["seconds"] != null ? (int)o["seconds"] : 60;
+                    int secs = o["seconds"] != null ? (int)o["seconds"] : args["seconds"] != null ? (int)args["seconds"] : 60;
                     await Handle(id, cmd, ch, Math.Max(15, Math.Min(300, secs)));
+                    await Finish(name, (string)f["sha"]);
                 }
                 Save();
             }
@@ -281,9 +284,22 @@ namespace Nova.App
             Save();
         }
 
+        /// <summary>Like Nova Glucose: once answered, the request file is deleted from the relay.</summary>
+        private static async Task Finish(string name, string sha)
+        {
+            if (string.IsNullOrEmpty(sha)) return;
+            try
+            {
+                var rq = Req(HttpMethod.Delete, "iptv/requests/" + name);
+                rq.Content = new StringContent(new JObject { ["message"] = "done " + name.Replace(".json", ""), ["sha"] = sha }.ToString(), Encoding.UTF8, "application/json");
+                (await _http.SendAsync(rq)).Dispose();
+            }
+            catch { }
+        }
+
         private static async Task Result(string id, string text)
         {
-            try { await Put("iptv/results/" + id + "-" + _device + ".md", Clean("# Result · " + id + " · " + _device + "\n\n" + text + "\n"), "Nova IPTV result " + id); } catch { }
+            try { await Put("iptv/responses/" + id + ".md", Clean("# Result · " + id + " · " + _device + "\n\n" + text + "\n"), "Nova IPTV result " + id); } catch { }
         }
 
         private static async Task Handle(string id, string cmd, string channel, int seconds)

@@ -36,8 +36,8 @@ import java.util.concurrent.TimeUnit
  *
  * Relay layout (everything of Nova IPTV lives under iptv/, Nova Enhance's own folders are never touched):
  *   iptv/<device>/status.md, report.txt, record.log   — uploaded by this app (links, passwords and account names removed)
- *   iptv/requests/<id>.json                           — written by Claude: {"id","cmd":"report|play|devices","channel","seconds","device"}
- *   iptv/results/<id>-<device>.md                     — written by this app after the test
+ *   iptv/requests/<id>.json                           — written by Claude: {"cmd":"report|play|devices","channel","seconds","device"} or {"tool":"play","args":{"channel","seconds"}}
+ *   iptv/responses/<id>.md                            — written by this app after the test (the request file is then deleted, like Nova Glucose)
  *
  * Safety: only the three commands above exist. Each request is shown to the user first (Accept / Decline, no answer = decline).
  * Requests are read only while Nova is open on screen. The key is stored on this device only.
@@ -258,10 +258,14 @@ object NovaConnector {
                 if (o == null) { markHandled(id); continue }
                 val target = o.optString("device").lowercase(Locale.US)
                 if (target.isNotBlank() && target != d) continue
-                val cmd = o.optString("cmd")
-                if (cmd !in setOf("report", "play", "devices")) { markHandled(id); writeResult(id, "❌ Not allowed: “${cmd.take(30)}”. Only report, play and devices exist."); continue }
+                val args = o.optJSONObject("args") ?: JSONObject()
+                val cmd = o.optString("cmd").ifBlank { o.optString("tool") }
+                if (cmd !in setOf("report", "play", "devices")) { markHandled(id); writeResult(id, "❌ Not allowed: “${cmd.take(30)}”. Only report, play and devices exist."); finish(name, f.optString("sha")); continue }
                 markHandled(id)
-                handle(Request1(id, cmd, o.optString("channel").take(60), o.optInt("seconds", 60).coerceIn(15, 300)))
+                val ch = o.optString("channel").ifBlank { args.optString("channel") }.take(60)
+                val secs = if (o.has("seconds")) o.optInt("seconds", 60) else args.optInt("seconds", 60)
+                handle(Request1(id, cmd, ch, secs.coerceIn(15, 300)))
+                finish(name, f.optString("sha"))
             }
             refresh()
         } catch (e: Exception) {
@@ -269,8 +273,17 @@ object NovaConnector {
         }
     }
 
+    /** Like Nova Glucose: once answered, the request file is deleted from the relay. */
+    private fun finish(name: String, sha: String) {
+        if (sha.isBlank()) return
+        runCatching {
+            val o = JSONObject().put("message", "done ${name.removeSuffix(".json")}").put("sha", sha)
+            http.newCall(req(api("iptv/requests/$name")).method("DELETE", o.toString().toRequestBody("application/json".toMediaType())).build()).execute().close()
+        }
+    }
+
     private fun writeResult(id: String, text: String) {
-        runCatching { put("iptv/results/$id-${device()}.md", clean("# Result · $id · ${device()}\n\n$text\n"), "Nova IPTV result $id") }
+        runCatching { put("iptv/responses/$id.md", clean("# Result · $id · ${device()}\n\n$text\n"), "Nova IPTV result $id") }
     }
 
     private suspend fun handle(r: Request1) {
