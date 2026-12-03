@@ -335,7 +335,7 @@ object NovaConnector {
         val a = app as NovaApp
         if (r.channel.isBlank()) return "⚠ No channel name in the request."
         val item = withContext(Dispatchers.IO) { runCatching { com.nova.iptv.player.LiveCatalog.findByName(a, r.channel) }.getOrNull() }
-            ?: return "⚠ No live channel matching “${r.channel}” was found in the accounts of this device."
+            ?: return "⚠ No live channel matching “${r.channel}” was found: ${com.nova.iptv.player.LiveCatalog.findInfo}."
         val startedAt = System.currentTimeMillis()
         val o = JSONObject().put("url", item.url).put("title", item.title).put("live", true).put("id", item.saved.id).put("acc", item.saved.accountId)
         Cast.playHere(o, "Nova connector")

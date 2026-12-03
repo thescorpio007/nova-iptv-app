@@ -177,13 +177,21 @@ object LiveCatalog {
     class SimilarResult(val found: List<Similar>, val searched: Int, val key: String)
 
     /** 🔌 The first live channel whose name holds [text] (any account; all of its groups) — for the connector's play test. */
+    @Volatile var findInfo: String = ""
+
     suspend fun findByName(app: NovaApp, text: String): PlayItem? {
         val q = text.trim().lowercase()
+        findInfo = ""
         if (q.isBlank()) return null
-        for (a in app.storage.accounts) {
-            val ch = liveList(app, a).firstOrNull { it.name.lowercase().contains(q) } ?: continue
+        var loaded = 0
+        val failed = mutableListOf<String>()
+        for ((i, a) in app.storage.accounts.withIndex()) {
+            val list = runCatching { liveList(app, a) }.getOrElse { failed += "account ${i + 1}: ${it.message?.take(60) ?: it.javaClass.simpleName}"; continue }
+            loaded++
+            val ch = list.firstOrNull { it.name.lowercase().contains(q) } ?: continue
             return PlayItem(SavedItem(ItemType.LIVE, ch.streamId, ch.name, ch.icon, accountId = ch.accountId), app.api.liveUrl(a, ch.streamId, app.storage.liveFormat), isLive = true)
         }
+        findInfo = "$loaded account(s) searched" + if (failed.isNotEmpty()) ", ${failed.size} could not load its channel list (${failed.joinToString("; ")})" else ""
         return null
     }
 
