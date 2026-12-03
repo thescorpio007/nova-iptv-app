@@ -822,6 +822,22 @@ namespace Nova.App
             NovaConnector.Changed += showStatus;
             _refresh.Add(() => _connStatus.Text = NovaConnector.Light() + "  " + NovaConnector.Line());
             Check(g, "Connector ON", () => NovaConnector.P.On, v => { NovaConnector.P.On = v; NovaConnector.Save(); });
+            Title(g, "🔓  Claude access (24 h)");
+            var accessLine = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 18, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 2, 0, 4) };
+            g.Children.Add(accessLine);
+            Action showAccess = () =>
+            {
+                var left = NovaConnector.AccessLeftMs();
+                var sec = left / 1000;
+                accessLine.Text = left > 0 ? string.Format("🔓 ON — {0}:{1:00}:{2:00} left, then it switches itself off", sec / 3600, (sec / 60) % 60, sec % 60) : "🔒 OFF — every request from Claude is ignored";
+            };
+            showAccess();
+            var accessTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+            accessTimer.Tick += (s, e) => showAccess();
+            accessTimer.Start();
+            Buttons(g, Btn("🔓 Turn ON for 24 h", () => { if (NovaConnector.P.On) { NovaConnector.SetAccess(true); showAccess(); } else _connMsg.Text = "⚠ Switch the connector ON first."; }, true),
+                       Btn("🔒 Turn OFF", () => { NovaConnector.SetAccess(false); showAccess(); }));
+            Hint(g, "While ON, Claude can read the records without you tapping Send — a notice shows on the screen. Playing a channel or any other test still asks first (default answer: No). Checked every 15 s while Nova is open.");
             Hint(g, "Relay key (a GitHub token limited to the one relay repo; kept on this PC only)");
             var key = new PasswordBox { Margin = new Thickness(0, 0, 0, 6) };
             key.Password = NovaConnector.P.Key ?? "";

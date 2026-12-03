@@ -39,6 +39,8 @@ namespace Nova.App
             public string Key = "";
             public string Repo = RepoDefault;
             public long LastUpload, LastPoll;
+            /// <summary>🔓 Claude access: on for 24 h, then it switches itself off. Off = every request is ignored.</summary>
+            public long AccessUntil;
             public string Error = "", LastRequest = "";
             public List<string> Handled = new List<string>();
         }
@@ -63,7 +65,15 @@ namespace Nova.App
             _device = Regex.Replace(Environment.MachineName.ToLowerInvariant(), "[^a-z0-9]+", "-").Trim('-');
             if (_device.Length == 0) _device = "pc";
             NovaRecord.ProblemHook = Problem;
-            _timer = new Timer(_ => Tick(), null, TimeSpan.FromSeconds(60), TimeSpan.FromSeconds(60));
+            _timer = new Timer(_ => Tick(), null, TimeSpan.FromSeconds(15), TimeSpan.FromSeconds(15));
+        }
+
+        public static long AccessLeftMs() { return !P.On ? 0 : Math.Max(0, P.AccessUntil - DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()); }
+        public static bool AccessOn() { return AccessLeftMs() > 0; }
+        public static void SetAccess(bool on)
+        {
+            P.AccessUntil = on ? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + 24L * 3600000L : 0;
+            Save();
         }
 
         public static void Save()
@@ -86,7 +96,7 @@ namespace Nova.App
             if (!string.IsNullOrEmpty(Waiting)) return "Waiting for your answer: " + Waiting;
             if (!string.IsNullOrEmpty(P.Error)) return "Problem: " + P.Error;
             return "Connected · last upload " + (P.LastUpload > 0 ? DateTimeOffset.FromUnixTimeMilliseconds(P.LastUpload).LocalDateTime.ToString("dd/MM HH:mm") : "none yet") +
-                   (P.LastRequest.Length > 0 ? " · last request " + P.LastRequest : "");
+                   (P.LastRequest.Length > 0 ? " · last request " + P.LastRequest : "") + (AccessOn() ? " · 🔓 access on" : " · 🔒 access off");
         }
 
         private static bool Foreground()
@@ -98,14 +108,19 @@ namespace Nova.App
             catch { return false; }
         }
 
+        private static int _tick;
+
         private static async void Tick()
         {
             try
             {
                 if (!P.On || string.IsNullOrWhiteSpace(P.Key)) return;
-                if (P.Tests && Foreground()) await Poll();
+                _tick++;
+                // Access on: look for requests every 15 s while Nova is open. Off: nothing is read.
+                if (P.Tests && AccessOn() && Foreground()) await Poll();
+                if (P.AccessUntil > 0 && !AccessOn()) { P.AccessUntil = 0; Save(); }  // 24 h over: switch off
                 var age = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - P.LastUpload;
-                if (P.Auto && age > 3600000) await Upload("hourly");
+                if (_tick % 4 == 0 && P.Auto && age > 3600000) await Upload("hourly");
             }
             catch { }
         }
@@ -308,6 +323,16 @@ namespace Nova.App
             var what = cmd == "report" ? "Send the records to Claude now"
                 : cmd == "play" ? "Play “" + channel + "” for " + seconds + " s and report how it went"
                 : "Check which Nova devices answer on this network";
+            if (cmd == "report" && AccessOn())
+            {
+                // Access is on: reading the records needs no box — only a notice on the screen.
+                P.LastRequest = DateTime.Now.ToString("dd/MM HH:mm") + " (report)";
+                try { Application.Current.Dispatcher.Invoke(() => { var mw = Application.Current.MainWindow as MainWindow; if (mw != null) mw.Toast("🔌 Claude is reading the records (access on)"); }); } catch { }
+                var rr = await Upload("asked by Claude (access on)");
+                await Result(id, rr.Length == 0 ? "✔ Records uploaded to iptv/" + _device + "/ (access was on, so no box was shown; a notice was)." : "⚠ " + rr);
+                Save();
+                return;
+            }
             Waiting = what; var c = Changed; if (c != null) c();
             bool yes = false;
             try

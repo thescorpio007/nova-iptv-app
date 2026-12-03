@@ -1929,6 +1929,18 @@ fun ConnectorCard() {
     SettingsCard("🔌 Nova connector", summary = "$light " + st.line) {
         Hint("Links this Nova to your private relay (${C.repo}) so Claude can read its records and run a few fixed tests. Off until you switch it on. Stream links, passwords, account names and IP addresses are removed before anything is sent.")
         ChoiceRow(listOf("on" to "Connector ON", "off" to "Off"), if (on) "on" else "off") { on = it == "on"; C.enabled = on }
+        // 🔓 Claude access: 24 h, then it switches itself off. Off = every request is ignored.
+        var accessLeft by remember { mutableStateOf(C.accessLeftMs()) }
+        androidx.compose.runtime.LaunchedEffect(on) { while (true) { accessLeft = C.accessLeftMs(); kotlinx.coroutines.delay(1000) } }
+        Text(if (accessLeft > 0) "🔓 Claude access" else "🔒 Claude access", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
+        ChoiceRow(listOf("on" to "ON for 24 h", "off" to "OFF"), if (accessLeft > 0) "on" else "off") { C.setAccess(it == "on" && on); accessLeft = C.accessLeftMs() }
+        if (accessLeft > 0) {
+            val sec = accessLeft / 1000
+            Text("%d:%02d:%02d left — then it switches itself off".format(sec / 3600, (sec / 60) % 60, sec % 60), fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Hint("Claude can read the records now — no need to tap Send. Reading the records needs no box (a notice shows on the screen); playing a channel or any other test still asks first, and the default answer is No. Checked every 15 s while Nova is on screen.")
+        } else {
+            Hint("OFF: every request from Claude is ignored and nothing is read. Turn it on when you want me to look, it switches itself off after 24 h.")
+        }
         Text("Relay key (a GitHub token limited to the one relay repo; kept on this device only)", fontSize = 13.sp)
         OutlinedTextField(
             value = key, onValueChange = { key = it; C.key = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),

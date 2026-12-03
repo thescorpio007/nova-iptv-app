@@ -693,6 +693,8 @@ class PlayerActivity : ComponentActivity() {
                 "⟲ Rotate" to { rotateNow() },
             ),
         )
+        vod.onPrevEpisode = { goEpisode(-1) }
+        vod.onNextEpisode = { goEpisode(1) }
         if (!PlayerUi.compact(this)) vod.extraViews["⟲ Rotate"]?.visibility = View.GONE
         listOf("⏮ From start", "⏭ Newest", "■ Stop rec").forEach { vod.extraViews[it]?.visibility = View.GONE }
         vod.addBottomView(linkLine())
@@ -724,6 +726,17 @@ class PlayerActivity : ComponentActivity() {
         root.addView(infoBar)
         root.addView(statusView)
         root.addView(clockView)
+        accessBadge = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTypeface(typeface, Typeface.BOLD)
+            setPadding(dp(10), dp(3), dp(10), dp(3))
+            background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(0xE6FF6B3D.toInt()) }
+            visibility = View.GONE
+        }
+        root.addView(accessBadge, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END).apply {
+            topMargin = dp(54); rightMargin = dp(16)
+        })
         root.addView(vod.panel)
         buildChannelPanel(root)
         buildRecentBar(root)
@@ -1188,7 +1201,20 @@ class PlayerActivity : ComponentActivity() {
     }
 
     /** Player buttons on screen: show the 🌙 / 🔊 badge again for 5 s. */
+    private var accessBadge: TextView? = null
+
+    /** 🔓 While Claude access is on, a small orange badge with the time left (so it is never forgotten). */
+    private fun updateAccessBadge() {
+        val b = accessBadge ?: return
+        val left = com.nova.iptv.data.NovaConnector.accessLeftMs()
+        if (left <= 0) { b.visibility = View.GONE; return }
+        val m = left / 60_000
+        b.text = "🔓 Claude access · ${m / 60}:${"%02d".format(m % 60)}"
+        b.visibility = View.VISIBLE
+    }
+
     private fun badgeWithControls() {
+        updateAccessBadge()
         val b = boostBadge ?: return
         if (b.text.isNullOrEmpty() || pictureHidden) return
         val shown = playerView.isControllerFullyVisible || (::vod.isInitialized && vod.controlsVisible)
@@ -2440,7 +2466,29 @@ class PlayerActivity : ComponentActivity() {
     }
 
     /** Shows the card during the last 15 seconds, counting down. */
+    /** ⏮ / ⏭ on the controls: only for a series episode, and only towards a neighbour that exists in the queue. */
+    private fun updateEpisodeNav() {
+        if (!::vod.isInitialized) return
+        val item = current
+        val key = item?.seriesKey
+        if (item == null || item.isLive || key == null) { vod.setEpisodeNav(false, false, false); return }
+        val i = PlaybackQueue.index
+        val items = PlaybackQueue.items
+        vod.setEpisodeNav(true, items.getOrNull(i - 1)?.seriesKey == key, items.getOrNull(i + 1)?.seriesKey == key)
+    }
+
+    private fun goEpisode(delta: Int) {
+        val key = current?.seriesKey ?: return
+        val n = PlaybackQueue.index + delta
+        if (PlaybackQueue.items.getOrNull(n)?.seriesKey != key) return
+        hideNextCard()
+        current?.let { app.storage.setPosition(it.key, 0) }
+        Log.i("NovaTest", "EPISODE ${if (delta < 0) "previous" else "next"}: ${PlaybackQueue.items[n].title}")
+        startPlayback(n)
+    }
+
     private fun nextEpisodeTick() {
+        updateEpisodeNav()
         if (!::nextCard.isInitialized) return
         val p = player ?: return
         val item = current ?: return

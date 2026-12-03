@@ -77,6 +77,11 @@ object NovaConnector {
     var sendHealth: Boolean get() = prefs.getBoolean("s_health", true); set(v) = prefs.edit().putBoolean("s_health", v).apply()
     var key: String get() = prefs.getString("key", "").orEmpty(); set(v) { prefs.edit().putString("key", v.trim()).apply(); refresh() }
     var repo: String get() = prefs.getString("repo", REPO_DEFAULT).orEmpty().ifBlank { REPO_DEFAULT }; set(v) = prefs.edit().putString("repo", v.trim()).apply()
+    /** 🔓 Claude access: while it is on (24 h, then it switches itself off) requests are read quickly. Off = every request is ignored. */
+    private var accessUntil: Long get() = prefs.getLong("access_until", 0); set(v) { prefs.edit().putLong("access_until", v).apply(); refresh() }
+    fun accessLeftMs(): Long = if (!enabled) 0 else (accessUntil - System.currentTimeMillis()).coerceAtLeast(0)
+    fun accessOn(): Boolean = accessLeftMs() > 0
+    fun setAccess(on: Boolean) { accessUntil = if (on) System.currentTimeMillis() + 24 * 3_600_000L else 0L }
     private var lastUpload: Long get() = prefs.getLong("last_up", 0); set(v) = prefs.edit().putLong("last_up", v).apply()
     private var lastPoll: Long get() = prefs.getLong("last_poll", 0); set(v) = prefs.edit().putLong("last_poll", v).apply()
     private var lastError: String get() = prefs.getString("err", "").orEmpty(); set(v) = prefs.edit().putString("err", v).apply()
@@ -104,12 +109,14 @@ object NovaConnector {
         scope.launch {
             var tick = 0
             while (true) {
-                delay(60_000)
+                delay(15_000)
                 tick++
                 runCatching {
                     if (enabled && key.isNotBlank()) {
-                        if (allowTests && started > 0) poll()
-                        if (autoUpload && (System.currentTimeMillis() - lastUpload > 3_600_000L)) upload("hourly")
+                        // Access on: look for requests every 15 s while Nova is on screen. Off: nothing is read.
+                        if (allowTests && accessOn() && started > 0) poll()
+                        if (accessUntil > 0 && !accessOn()) { accessUntil = 0 }  // 24 h over: switch off
+                        if (tick % 4 == 0 && autoUpload && (System.currentTimeMillis() - lastUpload > 3_600_000L)) upload("hourly")
                     }
                 }
             }
@@ -134,7 +141,8 @@ object NovaConnector {
             else -> Status(
                 "green",
                 (extraLine ?: ("Connected · last upload " + (if (lastUpload > 0) clock.format(Date(lastUpload)) else "none yet") +
-                    (if (lastRequest.isNotBlank()) " · last request $lastRequest" else ""))),
+                    (if (lastRequest.isNotBlank()) " · last request $lastRequest" else "") +
+                    (if (accessOn()) " · 🔓 access on" else " · 🔒 access off"))),
                 null,
             )
         }
@@ -298,6 +306,15 @@ object NovaConnector {
             "report" -> "Send the records to Claude now"
             "play" -> "Play “${r.channel}”" + (if (r.account > 0) " on account ${r.account}" else "") + " for ${r.seconds} s and report how it went"
             else -> "Check which paired Nova devices answer on this network"
+        }
+        if (r.cmd == "report" && accessOn()) {
+            // Access is on: reading the records needs no box — only a notice on the screen.
+            lastRequest = clock.format(Date()) + " (report)"
+            runCatching { android.os.Handler(android.os.Looper.getMainLooper()).post { android.widget.Toast.makeText(app, "🔌 Claude is reading the records (access on)", android.widget.Toast.LENGTH_LONG).show() } }
+            val res = upload("asked by Claude (access on)")
+            writeResult(r.id, if (res.isEmpty()) "✔ Records uploaded to iptv/${device()}/ (access was on, so no box was shown; a notice was)." else "⚠ $res")
+            refresh()
+            return
         }
         val ask = Ask(r.id, "Claude asks for a test", what)
         asking.value = ask

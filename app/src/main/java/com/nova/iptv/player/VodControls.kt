@@ -300,16 +300,39 @@ class VodControls(
             gravity = Gravity.CENTER
             layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER)
         }
+        // Series: ⏮ previous episode / ⏭ next episode, a wide gap away from the −10 s / +10 s buttons.
+        prevEpButton = circle("⏮", 24f) { onPrevEpisode?.invoke() }.apply {
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(dp(76), dp(76)).apply { marginEnd = dp(if (small) 70 else 170) }
+        }
+        nextEpButton = circle("⏭", 24f) { onNextEpisode?.invoke() }.apply {
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(dp(76), dp(76)).apply { marginStart = dp(if (small) 70 else 170) }
+        }
+        row.addView(prevEpButton)
         row.addView(circle("−10s", 16f) { seekBy(-10_000) }.apply { layoutParams = LinearLayout.LayoutParams(dp(76), dp(76)) })
         playButton = circle("❚❚", 26f) { togglePlay() }.apply {
             layoutParams = LinearLayout.LayoutParams(dp(92), dp(92)).apply { setMargins(dp(48), 0, dp(48), 0) }
         }
         row.addView(playButton)
         row.addView(circle("+10s", 16f) { seekBy(10_000) }.apply { layoutParams = LinearLayout.LayoutParams(dp(76), dp(76)) })
+        row.addView(nextEpButton)
         return row
     }
 
     private var bottomCol: LinearLayout? = null
+
+    private lateinit var prevEpButton: TextView
+    private lateinit var nextEpButton: TextView
+    var onPrevEpisode: (() -> Unit)? = null
+    var onNextEpisode: (() -> Unit)? = null
+
+    /** Series only: shows ⏮ / ⏭ (a missing neighbour stays invisible so the buttons keep their places). */
+    fun setEpisodeNav(series: Boolean, hasPrev: Boolean, hasNext: Boolean) {
+        if (!::prevEpButton.isInitialized) return
+        prevEpButton.visibility = if (!series) View.GONE else if (hasPrev) View.VISIBLE else View.INVISIBLE
+        nextEpButton.visibility = if (!series) View.GONE else if (hasNext) View.VISIBLE else View.INVISIBLE
+    }
 
     /** Adds a line under the buttons (above the signature). */
     fun addBottomView(v: View) { bottomCol?.let { c -> c.addView(v, (c.childCount - 1).coerceAtLeast(0)) } }
