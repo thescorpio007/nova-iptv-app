@@ -237,7 +237,7 @@ object NovaConnector {
     }
 
     // ------------------------------------------------------------------ requests from Claude
-    class Request1(val id: String, val cmd: String, val channel: String, val seconds: Int)
+    class Request1(val id: String, val cmd: String, val channel: String, val seconds: Int, val account: Int = 0)
 
     private suspend fun poll() = withContext(Dispatchers.IO) {
         try {
@@ -270,7 +270,8 @@ object NovaConnector {
                 markHandled(id)
                 val ch = o.optString("channel").ifBlank { args.optString("channel") }.take(60)
                 val secs = if (o.has("seconds")) o.optInt("seconds", 60) else args.optInt("seconds", 60)
-                handle(Request1(id, cmd, ch, secs.coerceIn(15, 300)))
+                val acc = if (o.has("account")) o.optInt("account", 0) else args.optInt("account", 0)
+                handle(Request1(id, cmd, ch, secs.coerceIn(15, 300), acc.coerceIn(0, 20)))
                 finish(name, f.optString("sha"))
             }
             refresh()
@@ -295,7 +296,7 @@ object NovaConnector {
     private suspend fun handle(r: Request1) {
         val what = when (r.cmd) {
             "report" -> "Send the records to Claude now"
-            "play" -> "Play “${r.channel}” for ${r.seconds} s and report how it went"
+            "play" -> "Play “${r.channel}”" + (if (r.account > 0) " on account ${r.account}" else "") + " for ${r.seconds} s and report how it went"
             else -> "Check which paired Nova devices answer on this network"
         }
         val ask = Ask(r.id, "Claude asks for a test", what)
@@ -334,22 +335,26 @@ object NovaConnector {
     private suspend fun playTest(r: Request1): String {
         val a = app as NovaApp
         if (r.channel.isBlank()) return "⚠ No channel name in the request."
-        val item = withContext(Dispatchers.IO) { runCatching { com.nova.iptv.player.LiveCatalog.findByName(a, r.channel) }.getOrNull() }
+        val item = withContext(Dispatchers.IO) { runCatching { com.nova.iptv.player.LiveCatalog.findByName(a, r.channel, r.account) }.getOrNull() }
             ?: return "⚠ No live channel matching “${r.channel}” was found: ${com.nova.iptv.player.LiveCatalog.findInfo}."
         val startedAt = System.currentTimeMillis()
         val o = JSONObject().put("url", item.url).put("title", item.title).put("live", true).put("id", item.saved.id).put("acc", item.saved.accountId)
         Cast.playHere(o, "Nova connector")
         val samples = StringBuilder()
         var waited = 0
+        var gone = 0
+        var closedAt = -1
         while (waited < r.seconds) {
             delay(5000); waited += 5
             val n = Cast.now
-            if (waited % 15 == 0 || waited == 5) samples.appendLine("- ${waited} s: " + (if (n == null) "no picture info" else "${if (n.playing) "playing" else "paused/loading"} · position ${n.pos / 1000} s"))
+            if (n == null) { gone++; if (gone >= 2 && closedAt < 0) { closedAt = waited - 5; break } } else gone = 0
+            if (waited % 15 == 0 || waited == 5) samples.appendLine("- ${waited} s: " + (if (n == null) "player not reporting" else "${if (n.playing) "playing" else "paused/loading"} · position ${n.pos / 1000} s"))
         }
+        if (closedAt >= 0) samples.appendLine("⚠ The player closed after about $closedAt s, before the ${r.seconds} s ended (closed from the screen, or an error ended it).")
         Cast.commands.tryEmit("stop")
         delay(3000)
         val lines = NovaRecord.since(startedAt)
-        return "▶ Played “${item.title}” for ${r.seconds} s (started by the connector; closed afterwards).\n\n" +
+        return "▶ Played “${item.title}” (account ${a.storage.accounts.indexOfFirst { it.id == item.saved.accountId } + 1}) for ${if (closedAt >= 0) "$closedAt" else "${r.seconds}"} s (started by the connector; closed afterwards).\n\n" +
             "**Samples**\n$samples\n**Record during the test**\n```\n" + lines.take(120).joinToString("\n") + "\n```"
     }
 }

@@ -269,7 +269,8 @@ namespace Nova.App
                     var ch = (string)o["channel"] ?? (string)args["channel"] ?? "";
                     if (ch.Length > 60) ch = ch.Substring(0, 60);
                     int secs = o["seconds"] != null ? (int)o["seconds"] : args["seconds"] != null ? (int)args["seconds"] : 60;
-                    await Handle(id, cmd, ch, Math.Max(15, Math.Min(300, secs)));
+                    int accN = o["account"] != null ? (int)o["account"] : args["account"] != null ? (int)args["account"] : 0;
+                    await Handle(id, cmd, ch, Math.Max(15, Math.Min(300, secs)), accN);
                     await Finish(name, (string)f["sha"]);
                 }
                 Save();
@@ -302,7 +303,7 @@ namespace Nova.App
             try { await Put("iptv/responses/" + id + ".md", Clean("# Result · " + id + " · " + _device + "\n\n" + text + "\n"), "Nova IPTV result " + id); } catch { }
         }
 
-        private static async Task Handle(string id, string cmd, string channel, int seconds)
+        private static async Task Handle(string id, string cmd, string channel, int seconds, int account)
         {
             var what = cmd == "report" ? "Send the records to Claude now"
                 : cmd == "play" ? "Play “" + channel + "” for " + seconds + " s and report how it went"
@@ -321,18 +322,21 @@ namespace Nova.App
             if (!yes) { await Result(id, "✖ The user declined (or did not answer within 60 s). Nothing was run."); Save(); return; }
             string text;
             if (cmd == "report") { var r = await Upload("asked by Claude"); text = r.Length == 0 ? "✔ Records uploaded to iptv/" + _device + "/." : "⚠ " + r; }
-            else if (cmd == "play") text = await PlayTest(channel, seconds);
+            else if (cmd == "play") text = await PlayTest(channel, seconds, account);
             else text = "Device check on Windows: this PC is “" + Environment.MachineName + "” — Windows Nova does not pair with other Nova devices yet, so there is nothing to ping.";
             await Result(id, text);
             Save();
         }
 
-        private static async Task<string> PlayTest(string channel, int seconds)
+        private static async Task<string> PlayTest(string channel, int seconds, int account)
         {
             if (channel.Length == 0) return "⚠ No channel name in the request.";
             LiveChannel found = null;
+            int ai = 0;
             foreach (var a in App.Store.Accounts)
             {
+                ai++;
+                if (account > 0 && ai != account) continue;
                 try
                 {
                     var all = await App.Catalog.AllChannels(a);

@@ -179,13 +179,14 @@ object LiveCatalog {
     /** 🔌 The first live channel whose name holds [text] (any account; all of its groups) — for the connector's play test. */
     @Volatile var findInfo: String = ""
 
-    suspend fun findByName(app: NovaApp, text: String): PlayItem? {
+    suspend fun findByName(app: NovaApp, text: String, onlyAccount: Int = 0): PlayItem? {
         val q = text.trim().lowercase()
         findInfo = ""
         if (q.isBlank()) return null
         var loaded = 0
         val failed = mutableListOf<String>()
         for ((i, a) in app.storage.accounts.withIndex()) {
+            if (onlyAccount > 0 && i + 1 != onlyAccount) continue
             val res = runCatching { liveList(app, a) }
             val list = res.getOrNull()
             if (list == null) { failed += "account ${i + 1}: ${res.exceptionOrNull()?.message?.take(60) ?: "failed"}"; continue }
