@@ -186,7 +186,9 @@ object LiveCatalog {
         var loaded = 0
         val failed = mutableListOf<String>()
         for ((i, a) in app.storage.accounts.withIndex()) {
-            val list = runCatching { liveList(app, a) }.getOrElse { failed += "account ${i + 1}: ${it.message?.take(60) ?: it.javaClass.simpleName}"; continue }
+            val res = runCatching { liveList(app, a) }
+            val list = res.getOrNull()
+            if (list == null) { failed += "account ${i + 1}: ${res.exceptionOrNull()?.message?.take(60) ?: "failed"}"; continue }
             loaded++
             val ch = list.firstOrNull { it.name.lowercase().contains(q) } ?: continue
             return PlayItem(SavedItem(ItemType.LIVE, ch.streamId, ch.name, ch.icon, accountId = ch.accountId), app.api.liveUrl(a, ch.streamId, app.storage.liveFormat), isLive = true)
