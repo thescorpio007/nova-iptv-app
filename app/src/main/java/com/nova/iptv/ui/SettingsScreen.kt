@@ -410,7 +410,7 @@ fun SettingsScreen(vm: MainViewModel) {
             "🎬  FILMS & DOWNLOADS" to { DownloadSettings(vm); WebSettings() },
             "💾  STORAGE" to { StorageSettings(vm); BuffersSummary() },
             "🖥  SCREEN & REMOTE" to { DisplaySettings(vm); RemoteSettings(vm) },
-            "🛠  SYSTEM" to { PermissionsSettings(vm); advancedCard(); LastProblemSettings(vm); resetCard() },
+            "🛠  SYSTEM" to { PermissionsSettings(vm); advancedCard(); LastProblemSettings(vm); ConnectorCard(); resetCard() },
             "⬆  UPDATES" to {
                 UpdatesCard()
                 Text("Nova IPTV " + appVersion(), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)

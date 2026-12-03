@@ -1910,6 +1910,48 @@ private fun HidePictureCard() {
 }
 
 
+/** 🔌 Nova connector: links Nova to the private relay so Claude can read the records and run fixed tests. */
+@Composable
+fun ConnectorCard() {
+    val C = com.nova.iptv.data.NovaConnector
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val st by C.status.collectAsStateWithLifecycle()
+    var on by remember { mutableStateOf(C.enabled) }
+    var auto by remember { mutableStateOf(C.autoUpload) }
+    var tests by remember { mutableStateOf(C.allowTests) }
+    var rec by remember { mutableStateOf(C.sendRecord) }
+    var rep by remember { mutableStateOf(C.sendReport) }
+    var hl by remember { mutableStateOf(C.sendHealth) }
+    var key by remember { mutableStateOf(C.key) }
+    var show by remember { mutableStateOf(false) }
+    var msg by remember { mutableStateOf("") }
+    val light = when (st.light) { "green" -> "🟢"; "yellow" -> "🟡"; "red" -> "🔴"; else -> "⚫" }
+    SettingsCard("🔌 Nova connector", summary = "$light " + st.line) {
+        Hint("Links this Nova to your private relay (${C.repo}) so Claude can read its records and run a few fixed tests. Off until you switch it on. Stream links, passwords, account names and IP addresses are removed before anything is sent.")
+        ChoiceRow(listOf("on" to "Connector ON", "off" to "Off"), if (on) "on" else "off") { on = it == "on"; C.enabled = on }
+        Text("Relay key (a GitHub token limited to the one relay repo; kept on this device only)", fontSize = 13.sp)
+        OutlinedTextField(
+            value = key, onValueChange = { key = it; C.key = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+            visualTransformation = if (show) androidx.compose.ui.text.input.VisualTransformation.None else PasswordVisualTransformation(),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { show = !show }) { Text(if (show) "🙈 Hide" else "👁 Show") }
+            OutlinedButton(onClick = { key = ""; C.key = "" }) { Text("🗑 Forget key") }
+        }
+        Text("Records", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
+        ChoiceRow(listOf("on" to "Send automatically (every hour + on a problem)", "off" to "Only when I tap Send now"), if (auto) "on" else "off") { auto = it == "on"; C.autoUpload = auto }
+        ChoiceRow(listOf("on" to "☑ 7-day record", "off" to "☐ 7-day record"), if (rec) "on" else "off") { rec = it == "on"; C.sendRecord = rec }
+        ChoiceRow(listOf("on" to "☑ Playback report", "off" to "☐ Playback report"), if (rep) "on" else "off") { rep = it == "on"; C.sendReport = rep }
+        ChoiceRow(listOf("on" to "☑ Health log", "off" to "☐ Health log"), if (hl) "on" else "off") { hl = it == "on"; C.sendHealth = hl }
+        Button(onClick = { msg = "Sending…"; scope.launch { val r = C.upload("sent by you"); msg = if (r.isEmpty()) "✔ Sent" else "⚠ $r" } }, enabled = on && key.isNotBlank()) { Text("⬆ Send now") }
+        if (msg.isNotBlank()) Text(msg, fontSize = 13.sp)
+        Text("Tests from Claude", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
+        ChoiceRow(listOf("on" to "Allow fixed tests", "off" to "Never"), if (tests) "on" else "off") { tests = it == "on"; C.allowTests = tests }
+        Hint("Allowed: play a live channel for a few minutes and report · send the records now · check which paired Nova devices answer. Never: read your files, change settings or run anything else. Each test shows a popup first (Accept / Decline; no answer = Decline). Requests are checked only while Nova is open.")
+        st.waiting?.let { Text("🟡 Waiting for your answer: $it", fontSize = 13.sp) }
+    }
+}
+
 /** 🔊 First-choice audio language (French by default). */
 @Composable
 private fun AudioFirstCard() {

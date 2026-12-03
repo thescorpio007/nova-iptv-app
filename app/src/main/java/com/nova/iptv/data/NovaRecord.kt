@@ -47,6 +47,18 @@ object NovaRecord {
         if (!started) return
         val line = time.get()!!.format(Date()) + " " + kind + " " + text.replace('\r', ' ').replace('\n', ' ')
         queue.offer(Line(false, line))
+        if (kind == "PROBLEM") NovaConnector.problem()
+    }
+
+    fun folderOrNull(): File? = folder
+
+    /** The record lines written today at or after [ms] (for a test's report). */
+    fun since(ms: Long): List<String> {
+        val dir = folder ?: return emptyList()
+        val from = time.get()!!.format(Date(ms))
+        val f = File(dir, "nova-" + dayName.get()!!.format(Date(ms)) + ".log")
+        if (!f.exists()) return emptyList()
+        return runCatching { f.readLines().filter { it.length > 12 && it[2] == ':' && it.substring(0, 12) >= from } }.getOrDefault(emptyList())
     }
 
     /** For the report: where the record is, or why it can't be written. */

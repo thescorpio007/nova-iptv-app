@@ -434,6 +434,44 @@ class CastAcceptActivity : ComponentActivity() {
     }
 }
 
+/** 🔌 Claude asks for one fixed test through the Nova connector: nothing runs unless Accept is tapped (no answer = no). */
+class ConnectorAskActivity : ComponentActivity() {
+    private var answered = false
+    private fun answer(yes: Boolean) {
+        answered = true
+        com.nova.iptv.data.NovaConnector.asking.value?.answer?.complete(yes)
+        finish()
+    }
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent {
+            NovaTheme {
+                val ask by com.nova.iptv.data.NovaConnector.asking.collectAsStateWithLifecycle()
+                var left by remember { mutableIntStateOf(60) }
+                LaunchedEffect(ask) { if (ask == null) finish() }
+                LaunchedEffect(Unit) { while (left > 0) { delay(1000); left-- }; answer(false) }
+                Box(Modifier.fillMaxSize().background(Color(0xAA000000)), contentAlignment = Alignment.Center) {
+                    val a = ask ?: return@Box
+                    Panel {
+                        Text("🔌 ${a.title}", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = GREEN, modifier = Modifier.fillMaxWidth())
+                        Text(a.detail, fontSize = 18.sp, maxLines = 3, modifier = Modifier.padding(vertical = 6.dp))
+                        Text("Only this fixed test runs. Nothing else on this device is read or changed. No answer = No.", fontSize = 12.sp, color = Color(0xFF9FB3E0))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
+                            Column(Modifier.weight(1f)) { WideButton("✖ No (default)", primary = true) { answer(false) } }
+                            Column(Modifier.weight(1f)) { WideButton("✔ Accept") { answer(true) } }
+                        }
+                        Text("Answers No by itself in $left s", fontSize = 12.sp, color = Color(0xFF9FB3E0))
+                    }
+                }
+            }
+        }
+    }
+    override fun onDestroy() {
+        if (!answered && isFinishing) com.nova.iptv.data.NovaConnector.asking.value?.answer?.complete(false)
+        super.onDestroy()
+    }
+}
+
 /** Phone: keeps the phone serving a video to the TV while its screen is off (notification with ■ Stop). */
 class CastService : Service() {
     private var wifiLock: android.net.wifi.WifiManager.WifiLock? = null

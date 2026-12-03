@@ -83,6 +83,7 @@ class NovaApp : Application() {
         com.nova.iptv.data.Locations.init(this, storage)
         // 🗒 The 7-day record (a text file a day, updated every second), after the folders are known.
         com.nova.iptv.data.NovaRecord.init(this)
+        com.nova.iptv.data.NovaConnector.init(this)
         com.nova.iptv.data.NovaRecord.event("START", "Nova " + runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() + " started")
         DownloadCenter.init(storage)
         com.nova.iptv.download.DownloadVerify.init(this)

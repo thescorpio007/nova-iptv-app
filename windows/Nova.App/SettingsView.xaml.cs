@@ -760,6 +760,7 @@ namespace Nova.App
         private void BuildSystem()
         {
             var g = Group("🛠  SYSTEM");
+            BuildConnector(g);
             Title(g, "Advanced");
             Hint(g, "User-Agent sent to the server. Change only if your provider asks for a specific one.");
             _agentBox = new TextBox { Margin = new Thickness(0, 0, 0, 6) };
@@ -804,6 +805,45 @@ namespace Nova.App
                 Updater.Offer(App.Home, true);
             }));
             g.Children.Add(new TextBlock { Text = Brand.Signature, Foreground = (Brush)FindResource("Accent"), FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 8, 0, 0) });
+        }
+
+        // ------------------------------------------------------------------ 🔌 Nova connector
+
+        private TextBlock _connStatus, _connMsg;
+
+        private void BuildConnector(StackPanel g)
+        {
+            Title(g, "🔌  Nova connector");
+            Hint(g, "Links this Nova to your private relay (" + NovaConnector.P.Repo + ") so Claude can read its records and run a few fixed tests. " +
+                    "Off until you switch it on. Stream links, passwords, account names and IP addresses are removed before anything is sent.");
+            _connStatus = new TextBlock { TextWrapping = TextWrapping.Wrap, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 2, 0, 6) };
+            g.Children.Add(_connStatus);
+            Action showStatus = () => Dispatcher.BeginInvoke(new Action(() => _connStatus.Text = NovaConnector.Light() + "  " + NovaConnector.Line()));
+            NovaConnector.Changed += showStatus;
+            _refresh.Add(() => _connStatus.Text = NovaConnector.Light() + "  " + NovaConnector.Line());
+            Check(g, "Connector ON", () => NovaConnector.P.On, v => { NovaConnector.P.On = v; NovaConnector.Save(); });
+            Hint(g, "Relay key (a GitHub token limited to the one relay repo; kept on this PC only)");
+            var key = new PasswordBox { Margin = new Thickness(0, 0, 0, 6) };
+            key.Password = NovaConnector.P.Key ?? "";
+            key.PasswordChanged += (s, e) => { if (_filling) return; NovaConnector.P.Key = key.Password.Trim(); NovaConnector.Save(); };
+            g.Children.Add(key);
+            Buttons(g, Btn("🗑 Forget key", () => { key.Password = ""; NovaConnector.P.Key = ""; NovaConnector.Save(); }));
+            Title(g, "Records");
+            Check(g, "Send automatically (every hour and when a problem happens)", () => NovaConnector.P.Auto, v => { NovaConnector.P.Auto = v; NovaConnector.Save(); });
+            Check(g, "7-day record", () => NovaConnector.P.SendRecord, v => { NovaConnector.P.SendRecord = v; NovaConnector.Save(); });
+            Check(g, "Playback report", () => NovaConnector.P.SendReport, v => { NovaConnector.P.SendReport = v; NovaConnector.Save(); });
+            Check(g, "Health log", () => NovaConnector.P.SendHealth, v => { NovaConnector.P.SendHealth = v; NovaConnector.Save(); });
+            _connMsg = Hint(g, "");
+            Buttons(g, Btn("⬆ Send now", async () =>
+            {
+                _connMsg.Text = "Sending…";
+                var r = await NovaConnector.Upload("sent by you");
+                _connMsg.Text = r.Length == 0 ? "✔ Sent" : "⚠ " + r;
+            }, true));
+            Title(g, "Tests from Claude");
+            Check(g, "Allow fixed tests", () => NovaConnector.P.Tests, v => { NovaConnector.P.Tests = v; NovaConnector.Save(); });
+            Hint(g, "Allowed: play a live channel for a few minutes and report · send the records now · check devices. Never: read your files, change settings or run anything else. " +
+                    "Each test shows a box first (Accept / Decline; no answer = Decline). Requests are checked only while Nova is open.");
         }
 
         private void SaveReport(int days)

@@ -176,6 +176,17 @@ object LiveCatalog {
     /** Result of a "≈ Similar" search (for the popup and the report). */
     class SimilarResult(val found: List<Similar>, val searched: Int, val key: String)
 
+    /** 🔌 The first live channel whose name holds [text] (any account; all of its groups) — for the connector's play test. */
+    suspend fun findByName(app: NovaApp, text: String): PlayItem? {
+        val q = text.trim().lowercase()
+        if (q.isBlank()) return null
+        for (a in app.storage.accounts) {
+            val ch = liveList(app, a).firstOrNull { it.name.lowercase().contains(q) } ?: continue
+            return PlayItem(SavedItem(ItemType.LIVE, ch.streamId, ch.name, ch.icon, accountId = ch.accountId), app.api.liveUrl(a, ch.streamId, app.storage.liveFormat), isLive = true)
+        }
+        return null
+    }
+
     private suspend fun liveList(app: NovaApp, a: com.nova.iptv.data.Account): List<LiveChannel> {
         val list = allByAccount[a.id] ?: app.api.liveStreams(a, null).also { allByAccount[a.id] = it }
         if (similarKeys[a.id]?.size != list.size) {

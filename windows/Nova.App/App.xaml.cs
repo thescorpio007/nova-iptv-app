@@ -80,6 +80,7 @@ namespace Nova.App
             // 7-day record: Downloads\NovaIPTV\Logs\Live, one text file a day, updated every second.
             NovaRecord.Init(() => Path.Combine(KnownFolders.NovaDownloads(Store.Settings), "Logs", "Live"));
             NovaRecord.Event("START", "Nova " + Brand.Version + " started");
+            NovaConnector.Init(Store.DataFolder);
             var api = new XtreamApi(() => Store.Settings.UserAgent);
             Catalog = new Catalog(api, Store);
             Catalog.IndexFolder = () => KnownFolders.Index(Store.Settings);

@@ -54,6 +54,36 @@ namespace Nova.Core
         {
             if (!_started) return;
             Queue.TryAdd(new Line { Detailed = false, Text = Stamp() + " " + kind + " " + Clean(text) });
+            if (kind == "PROBLEM") { var h = ProblemHook; if (h != null) { try { h(); } catch { } } }
+        }
+
+        /// <summary>Called when a PROBLEM line is written (the Nova connector uploads then).</summary>
+        public static Action ProblemHook;
+
+        /// <summary>The folder of the day files, or null when it can't be written.</summary>
+        public static string Folder() { return _folder; }
+
+        /// <summary>The lines written today at or after the given time (for a test's report).</summary>
+        public static List<string> Since(DateTime from)
+        {
+            var res = new List<string>();
+            try
+            {
+                var dir = _folder;
+                if (dir == null) return res;
+                var f = Path.Combine(dir, "nova-" + from.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + ".log");
+                if (!File.Exists(f)) return res;
+                var stamp = from.ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture);
+                using (var fs = new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                using (var r = new StreamReader(fs, Encoding.UTF8))
+                {
+                    string line;
+                    while ((line = r.ReadLine()) != null)
+                        if (line.Length > 12 && line[2] == ':' && string.CompareOrdinal(line.Substring(0, 12), stamp) >= 0) res.Add(line);
+                }
+            }
+            catch { }
+            return res;
         }
 
         /// <summary>One of Nova's own detailed lines (counted in its own daily cap).</summary>
