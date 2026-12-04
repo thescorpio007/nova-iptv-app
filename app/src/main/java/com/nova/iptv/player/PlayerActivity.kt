@@ -737,6 +737,17 @@ class PlayerActivity : ComponentActivity() {
         root.addView(accessBadge, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END).apply {
             topMargin = dp(54); rightMargin = dp(16)
         })
+        recoveryBadge = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTypeface(typeface, Typeface.BOLD)
+            setPadding(dp(12), dp(5), dp(12), dp(5))
+            background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(0xEEFF6B3D.toInt()) }
+            visibility = View.GONE
+        }
+        root.addView(recoveryBadge, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
+            topMargin = dp(18)
+        })
         root.addView(vod.panel)
         buildChannelPanel(root)
         buildRecentBar(root)
@@ -958,6 +969,8 @@ class PlayerActivity : ComponentActivity() {
         extraSubtitle = null
         retryCount = 0
         everReady = false
+        everReadyOnce = false; loopErrors.clear(); loopPos = -1L
+        if (!quiet) { loopLevel = 0 }
         if (!quiet) { startAttempts = 0; startOtherTried = false; weakChannel = false; skipOtherApp = false; wdLiveFixes.clear(); containerRetries = 0 }
         storedRestart = false; storedRestartTries = 0
         handler.removeCallbacks(resumeTimeoutTask)
@@ -1635,6 +1648,7 @@ class PlayerActivity : ComponentActivity() {
                     retryCount = 0
                     if (bufferingAt > 0) { session?.let { it.rebufferMs += android.os.SystemClock.elapsedRealtime() - bufferingAt }; bufferingAt = 0L }
                     everReady = true
+                    everReadyOnce = true
                     autoSkips = 0
                     handler.removeCallbacks(startTimeoutTask)
                     handler.removeCallbacks(resumeTimeoutTask)
@@ -1824,6 +1838,13 @@ class PlayerActivity : ComponentActivity() {
 
     private fun scheduleReconnect(error: PlaybackException?) {
         val item = current ?: return
+        // 🔁 The same live picture failing again and again (5 errors in 30 s): repair it, don't keep retrying the same spot.
+        if (item.isLive && everReadyOnce) {
+            val t = android.os.SystemClock.elapsedRealtime()
+            loopErrors.addLast(t)
+            while (loopErrors.isNotEmpty() && t - loopErrors.first() > 30_000) loopErrors.removeFirst()
+            if (loopErrors.size >= 5) { loopRecover(item, "the picture kept restarting (${loopErrors.size}× in 30 s)"); return }
+        }
         val code = error?.errorCode
         lastErrorName = error?.let { e ->
             e.errorCodeName.removePrefix("ERROR_CODE_") + (generateSequence(e.cause) { it.cause }.lastOrNull()?.let { c -> " (${c.javaClass.simpleName}: ${c.message?.take(80)})" } ?: "")
@@ -4055,6 +4076,13 @@ class PlayerActivity : ComponentActivity() {
                 "arriving=${videoArriving()} quiet=${if (notArrivingSince > 0) (now - notArrivingSince) / 1000 else 0}s arrBps=${arrivalBps.toInt()} mediaBps=${mediaBps.toInt()} " +
                 "ahead=${relay?.bytesAhead() ?: -1} frames=$wdLastFrames refill=$refilling")
         }
+        // 🔁 Picture stuck on the same moment for 25 s with video stored ahead (even if the player flips between loading and
+        // playing, which hides it from the normal 10 s check): move on.
+        if (item.isLive && p.playWhenReady && !refilling && everReadyOnce) {
+            val pos0 = p.currentPosition
+            if (Math.abs(pos0 - loopPos) > 500) { loopPos = pos0; loopPosSince = now }
+            else if (now - loopPosSince > 25_000 && (p.duration <= 0 || p.duration - pos0 > 8_000)) loopRecover(item, "the picture stood still for ${(now - loopPosSince) / 1000} s")
+        } else { loopPos = -1L; loopPosSince = now }
         if (!everReady || !p.playWhenReady || now < wdGraceUntil || (statusView.visibility == View.VISIBLE && !statusTransient)) { wdReset(now); return }
         val liveOnly = s.watchdogMode == "live" && item.isLive
         val limit = if (liveOnly) maxOf(10, s.watchdogSecs) * 1000L else s.watchdogSecs * 1000L
@@ -4249,6 +4277,91 @@ class PlayerActivity : ComponentActivity() {
         wdGraceUntil = now + 15_000
         logHealth(item, problem, action)
         if (app.storage.watchdogNotes) Toast.makeText(this, "⟳ ${action.replaceFirstChar { it.uppercase() }}", Toast.LENGTH_SHORT).show()
+    }
+
+    // ── 🔁 Loop recovery: a live picture that keeps failing / standing still at the same moment ──
+    private val loopErrors = ArrayDeque<Long>()
+    private var loopLevel = 0
+    private var loopLevelAt = 0L
+    private var loopGraceUntil = 0L
+    private var loopPos = -1L
+    private var loopPosSince = 0L
+    private var everReadyOnce = false
+    private var recoveryBadge: TextView? = null
+    private val hideRecoveryTask = Runnable { recoveryBadge?.visibility = View.GONE }
+
+    /** 🔧 Orange notice at the top: Nova repaired something by itself (shown for 10 s). */
+    private fun showRecovery(text: String) {
+        val b = recoveryBadge ?: return
+        b.text = "🔧 $text"
+        b.visibility = View.VISIBLE
+        handler.removeCallbacks(hideRecoveryTask)
+        handler.postDelayed(hideRecoveryTask, 10_000)
+    }
+
+    /**
+     * Step 1: skip 5 s past the bad spot. Step 2 (within 3 min): the same channel on your other account (if allowed),
+     * otherwise 20 s further. Step 3 and later: the live edge.
+     */
+    private fun loopRecover(item: PlayItem, why: String) {
+        val p = player ?: return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now < loopGraceUntil) return
+        loopGraceUntil = now + 15_000
+        loopErrors.clear()
+        loopPosSince = now
+        if (now - loopLevelAt > 180_000) loopLevel = 0
+        loopLevelAt = now
+        loopLevel++
+        reconnectTask?.let { handler.removeCallbacks(it) }
+        val s = app.storage
+        val canOther = s.watchdogOtherAccount && s.accounts.size > 1 && !item.temporary
+        val engine = LiveBuffer.activeFor(item.url) != null
+        fun skipAhead(ms: Long): String {
+            if (engine || p.duration > 0) {
+                val dur = p.duration
+                val target = (p.currentPosition + ms).let { if (dur > 0) minOf(it, dur - 3_000).coerceAtLeast(0) else it }
+                p.setSeekParameters(androidx.media3.exoplayer.SeekParameters.NEXT_SYNC)
+                p.seekTo(target)
+                p.prepare(); p.playWhenReady = true
+                handler.postDelayed({ player?.setSeekParameters(androidx.media3.exoplayer.SeekParameters.DEFAULT) }, 1500)
+            } else {
+                relay?.moveBy((ms / 1000).toInt())
+                restartOnStoredVideo(item, newPlayer = true)
+            }
+            return "skipped ${ms / 1000} s past the bad spot"
+        }
+        val action: String = when {
+            loopLevel == 1 -> skipAhead(5_000)
+            loopLevel == 2 && canOther -> {
+                val index = PlaybackQueue.index
+                lifecycleScope.launch {
+                    val other = runCatching { LiveCatalog.sameChannelElsewhere(app, item) }.getOrNull()
+                    if (current?.saved?.key != item.saved.key) return@launch
+                    if (other != null) {
+                        PlaybackQueue.items = PlaybackQueue.items.toMutableList().also { it[index] = other }
+                        val acc = s.accounts.firstOrNull { it.id == other.saved.accountId }?.name ?: "another account"
+                        logHealth(item, why, "switched to “${other.title}” on $acc")
+                        showRecovery("Switched to $acc (the picture kept failing)")
+                        startPlayback(index, quiet = true, keepTweaks = false)
+                    } else {
+                        val a = skipAhead(20_000)
+                        logHealth(item, why, "no other account has it · $a")
+                        showRecovery("Fixed: $a")
+                    }
+                }
+                "looking for the same channel on your other account"
+            }
+            loopLevel == 2 -> skipAhead(20_000)
+            else -> {
+                if (engine && p.duration > 0) {
+                    p.seekTo(maxOf(0L, p.duration - 10_000)); p.prepare(); p.playWhenReady = true
+                } else goLive()
+                "jumped to live"
+            }
+        }
+        Log.i("NovaTest", "LOOP FIX ${item.title}: $why -> $action (step $loopLevel)")
+        if (!(loopLevel == 2 && canOther)) { logHealth(item, why, action); showRecovery("Fixed: $action") }
     }
 
     /** Is video still coming in from the provider (at least a fifth of what the channel needs)? */
