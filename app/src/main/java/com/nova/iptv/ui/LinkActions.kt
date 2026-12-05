@@ -142,7 +142,7 @@ object LinkActions {
             when (p.kind) {
                 Kind.HLS_LIVE, Kind.M3U_LIST -> toast(app, if (p.kind == Kind.HLS_LIVE) "This is a live stream: it can be played, not downloaded." else "This is a channel list: open it with ▶ Play.")
                 else -> {
-                    DownloadCenter.enqueue(app, name?.takeIf { it.isNotBlank() } ?: title(url).substringBeforeLast('.'), url, ext(url), ItemType.MOVIE, null)
+                    DownloadCenter.enqueue(app, name?.takeIf { it.isNotBlank() } ?: title(url).substringBeforeLast('.'), url, ext(url), ItemType.MOVIE, null, autoNumber = true)
                     toast(app, "Download added — see the Downloads tab")
                 }
             }
@@ -167,7 +167,7 @@ object LinkActions {
     private fun startDownloadAndWatch(context: Context, url: String, label: String? = null) {
         Log.i("NovaTest", "LINK download & watch ${label ?: title(url)}")
         val name = label?.takeIf { it.isNotBlank() } ?: title(url).substringBeforeLast('.')
-        val d = DownloadCenter.watchNow(context.applicationContext, name, url, ext(url), ItemType.MOVIE, null)
+        val d = DownloadCenter.watchNow(context.applicationContext, name, url, ext(url), ItemType.MOVIE, null, autoNumber = true)
         // HLS: the player reads the joined file being written, not the .m3u8 list.
         val playUrl = if (HlsDownload.isHls(url)) HlsDownload.playUrl(d.id) else url
         PlaybackQueue.items = listOf(

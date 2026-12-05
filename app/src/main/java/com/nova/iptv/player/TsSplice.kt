@@ -23,6 +23,9 @@ class TsSplice(private val out: Out) {
 
         /** Once per connection, before its first packets: [seamless] = the join is exact (nothing to repair at the join). */
         fun joined(seamless: Boolean, droppedBytes: Long, note: String)
+
+        /** After a join that is not exact: the start was moved to the next key picture ([found]) — [droppedBytes] left out. */
+        fun aligned(droppedBytes: Long, found: Boolean) {}
     }
 
     private val ring = LongArray(RING)
@@ -31,7 +34,7 @@ class TsSplice(private val out: Out) {
     private val carry = ByteArray(188)
     private var carryLen = 0
 
-    private enum class State { LIVE, SEARCH, SKIP }
+    private enum class State { LIVE, SEARCH, SKIP, ALIGN }
     private var state = State.LIVE
 
     // SEARCH: packets of the new connection waiting for a match
@@ -44,6 +47,16 @@ class TsSplice(private val out: Out) {
     private var skipLeft = 0L
     private var skipTail = 0L
     private var skippedPackets = 0L
+
+    // 🎯 ALIGN: after a join that is not exact, picture and sound would start at different moments. Everything is left
+    // out until the next key picture of the video (sound and picture then start together); table packets pass.
+    private var pmtPid = -1
+    private var videoPid = -1
+    private var videoType = 0
+    private var alignDropped = 0L
+
+    var alignments = 0
+        private set
 
     var joins = 0
         private set
@@ -91,7 +104,7 @@ class TsSplice(private val out: Out) {
             if (state == State.LIVE) {
                 val whole = (end - i) / 188 * 188
                 var p = i
-                while (p < i + whole) { ring[(seq % RING).toInt()] = hash(b, p); seq++; p += 188 }
+                while (p < i + whole) { ring[(seq % RING).toInt()] = hash(b, p); seq++; watch(b, p); p += 188 }
                 out.packets(b, i, whole)
                 i += whole
                 break
@@ -112,20 +125,23 @@ class TsSplice(private val out: Out) {
         when (state) {
             State.LIVE -> {
                 ring[(seq % RING).toInt()] = hash(b, at); seq++
+                watch(b, at)
                 out.packets(b, at, 188)
             }
+            State.ALIGN -> alignOne(b, at)
             State.SEARCH -> {
                 val h = hash(b, at)
                 pend.write(b, at, 188)
                 pendHashes[pendCount++] = h
                 if (pendCount >= 8 && tryMatch()) return
-                if (pendCount >= MAX_SEARCH) giveUp("no identical overlap found (${pendCount * 188 / 1024} KB checked)")
+                if (pendCount >= MAX_SEARCH) giveUp("no identical overlap found (${pendCount * 188 / 1024} KB checked)", align = true)
             }
             State.SKIP -> {
                 val h = hash(b, at)
                 if (h != ring[(skipTail % RING).toInt()]) {
                     // The new data stops being the same as the old tail: continue from here as it is.
                     finishJoin(false, "overlap ended early after ${skippedPackets * 188 / 1024} KB")
+                    if (videoPid >= 0) { state = State.ALIGN; alignDropped = 0; alignOne(b, at); return }
                     ring[(seq % RING).toInt()] = h; seq++
                     out.packets(b, at, 188)
                     return
@@ -178,13 +194,100 @@ class TsSplice(private val out: Out) {
         out.packets(raw, from, len)
     }
 
-    private fun giveUp(why: String) {
+    private fun giveUp(why: String, align: Boolean = false) {
         val raw = pend.toByteArray()
         pend.reset(); pendCount = 0; map = null
         state = State.LIVE
         joins++
         out.joined(false, 0, why)
-        pass(raw, 0, raw.size)
+        if (align && videoPid >= 0) {
+            state = State.ALIGN; alignDropped = 0
+            var p = 0
+            while (p + 188 <= raw.size) { if (state == State.ALIGN) alignOne(raw, p) else pass(raw, p, 188); p += 188 }
+        } else pass(raw, 0, raw.size)
+    }
+
+    /** One packet while waiting for the next key picture: table packets pass, the rest is left out until the video restarts. */
+    private fun alignOne(b: ByteArray, at: Int) {
+        val pid = pidOf(b, at)
+        if (pid == 0 || (pmtPid >= 0 && pid == pmtPid)) { pass(b, at, 188); watch(b, at); return }
+        if (isKeyStart(b, at, pid)) {
+            state = State.LIVE; alignments++
+            out.aligned(alignDropped, true)
+            pass(b, at, 188)
+            return
+        }
+        alignDropped += 188
+        if (alignDropped >= ALIGN_MAX) {
+            // No key picture found in time (or none marked): carry on as it comes.
+            state = State.LIVE
+            out.aligned(alignDropped, false)
+            pass(b, at, 188)
+        }
+    }
+
+    private fun pidOf(b: ByteArray, at: Int) = ((b[at + 1].toInt() and 0x1F) shl 8) or (b[at + 2].toInt() and 0xFF)
+
+    /** Start of a video picture that can be decoded on its own (marked random access, or an IDR / start-of-GOP NAL inside). */
+    private fun isKeyStart(b: ByteArray, at: Int, pid: Int): Boolean {
+        if (pid != videoPid || (b[at + 1].toInt() and 0x40) == 0) return false
+        val afc = (b[at + 3].toInt() shr 4) and 3
+        var payload = at + 4
+        if (afc and 2 != 0) {
+            val al = b[at + 4].toInt() and 0xFF
+            if (al > 0 && (b[at + 5].toInt() and 0x40) != 0) return true
+            payload += 1 + al
+        }
+        if (afc and 1 == 0) return false
+        // Look for 00 00 01 <nal> in the first bytes of the picture.
+        val end = at + 188 - 4
+        var k = payload
+        while (k < end) {
+            if (b[k].toInt() == 0 && b[k + 1].toInt() == 0 && b[k + 2].toInt() == 1) {
+                val nal = b[k + 3].toInt() and 0xFF
+                if (videoType == 0x24) { val t = (nal shr 1) and 0x3F; if (t in 16..21 || t == 32) return true }
+                else if (videoType == 0x1B) { val t = nal and 0x1F; if (t == 5 || t == 7) return true }
+                k += 3
+            } else k++
+        }
+        return false
+    }
+
+    /** Learns the video PID from the stream's own tables (PAT → PMT). */
+    private fun watch(b: ByteArray, at: Int) {
+        val pid = pidOf(b, at)
+        if (pid != 0 && (pmtPid < 0 || pid != pmtPid)) return
+        if ((b[at + 1].toInt() and 0x40) == 0) return
+        val afc = (b[at + 3].toInt() shr 4) and 3
+        if (afc and 1 == 0) return
+        var q = at + 4
+        if (afc and 2 != 0) q += 1 + (b[at + 4].toInt() and 0xFF)
+        if (q >= at + 188) return
+        q += 1 + (b[q].toInt() and 0xFF) // pointer field
+        if (q + 12 >= at + 188) return
+        val table = b[q].toInt() and 0xFF
+        val secLen = ((b[q + 1].toInt() and 0x0F) shl 8) or (b[q + 2].toInt() and 0xFF)
+        val sectionEnd = minOf(q + 3 + secLen - 4, at + 188)
+        if (pid == 0 && table == 0x00) {
+            var e = q + 8
+            while (e + 4 <= sectionEnd) {
+                val prog = ((b[e].toInt() and 0xFF) shl 8) or (b[e + 1].toInt() and 0xFF)
+                val pp = ((b[e + 2].toInt() and 0x1F) shl 8) or (b[e + 3].toInt() and 0xFF)
+                if (prog != 0) { pmtPid = pp; return }
+                e += 4
+            }
+        } else if (pid == pmtPid && table == 0x02) {
+            val infoLen = ((b[q + 10].toInt() and 0x0F) shl 8) or (b[q + 11].toInt() and 0xFF)
+            var e = q + 12 + infoLen
+            while (e + 5 <= sectionEnd) {
+                val type = b[e].toInt() and 0xFF
+                val ep = ((b[e + 1].toInt() and 0x1F) shl 8) or (b[e + 2].toInt() and 0xFF)
+                val esLen = ((b[e + 3].toInt() and 0x0F) shl 8) or (b[e + 4].toInt() and 0xFF)
+                if (type == 0x1B || type == 0x24) { videoPid = ep; videoType = type; return }
+                if (type == 0x02 && videoPid < 0) { videoPid = ep; videoType = type }
+                e += 5 + esLen
+            }
+        }
     }
 
     private fun finishJoin(seamless: Boolean, note: String) {
@@ -209,5 +312,7 @@ class TsSplice(private val out: Out) {
         private const val RING = 32768
         /** Give up looking after this many new packets (about 75 KB): the new data does not repeat the old. */
         private const val MAX_SEARCH = 400
+        /** Longest wait for the next key picture (about 1.5 MB, a few seconds of video). */
+        private const val ALIGN_MAX = 1_500_000L
     }
 }

@@ -478,6 +478,15 @@ class LiveBufferService : Service() {
                 Log.i("NovaTest", "LIVEBUF reconnect ${d.title}: $txt")
                 runCatching { app.storage.addReconnect(d.title, "live engine · $txt") }
             }
+
+            override fun aligned(droppedBytes: Long, found: Boolean) {
+                val bps = LiveBuffer.mediaBps
+                val sec = if (bps > 0) " (≈ %.1f s)".format(droppedBytes / bps) else ""
+                val txt = if (found) "🎯 picture and sound restarted together at the next key picture: ${droppedBytes / 1024} KB$sec left out"
+                          else "no key picture found within ${droppedBytes / 1024} KB — carried on as it came"
+                Log.i("NovaTest", "LIVEBUF align ${d.title}: $txt")
+                runCatching { app.storage.addReconnect(d.title, "live engine · $txt") }
+            }
         })
         try {
             while (alive()) {

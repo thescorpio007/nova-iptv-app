@@ -858,6 +858,7 @@ class PlayerActivity : ComponentActivity() {
             // The sound path ran dry (often Bluetooth earbuds): counted for the report.
             override fun onAudioUnderrun(eventTime: AnalyticsListener.EventTime, bufferSize: Int, bufferSizeMs: Long, elapsedSinceLastFeedMs: Long) {
                 soundUnderruns++
+                resyncAfterUnderrun()
                 if (soundUnderruns == 1 || soundUnderruns % 20 == 0) {
                     val dev = SoundSync.device(this@PlayerActivity)
                     Log.i("NovaTest", "SOUND underrun #$soundUnderruns on $dev (buffer ${bufferSizeMs} ms, fed ${elapsedSinceLastFeedMs} ms ago)")
@@ -4277,6 +4278,30 @@ class PlayerActivity : ComponentActivity() {
         wdGraceUntil = now + 15_000
         logHealth(item, problem, action)
         if (app.storage.watchdogNotes) Toast.makeText(this, "⟳ ${action.replaceFirstChar { it.uppercase() }}", Toast.LENGTH_SHORT).show()
+    }
+
+    // ── 🎧 Sound ran dry again and again on a live channel: picture and sound can drift apart, so they are started together again ──
+    private val underrunTimes = ArrayDeque<Long>()
+    private var lastResyncAt = 0L
+
+    private fun resyncAfterUnderrun() {
+        val item = current ?: return
+        val p = player ?: return
+        if (!item.isLive || !p.playWhenReady || p.playbackState != Player.STATE_READY) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        underrunTimes.addLast(now)
+        while (underrunTimes.isNotEmpty() && now - underrunTimes.first() > 120_000) underrunTimes.removeFirst()
+        if (underrunTimes.size < 2 || now - lastResyncAt < 120_000) return
+        lastResyncAt = now
+        underrunTimes.clear()
+        handler.postDelayed({
+            val q = player ?: return@postDelayed
+            if (current !== item || !q.playWhenReady) return@postDelayed
+            q.seekTo(q.currentPosition)
+            Log.i("NovaTest", "SOUND resync ${item.title}: sound ran dry twice in 2 min -> picture and sound started together again")
+            logHealth(item, "sound ran dry twice in 2 minutes", "started picture and sound together again")
+            showRecovery("Picture and sound re-synchronised")
+        }, 800)
     }
 
     // ── 🔁 Loop recovery: a live picture that keeps failing / standing still at the same moment ──

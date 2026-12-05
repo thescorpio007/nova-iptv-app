@@ -193,7 +193,32 @@ namespace Nova.Core.Streaming
             var name = SafeName(string.IsNullOrWhiteSpace(title) ? "Video" : title);
             var e = hls ? "ts" : Ext(ext);
             if (name.EndsWith("." + e, StringComparison.OrdinalIgnoreCase)) name = name.Substring(0, name.Length - e.Length - 1);
-            var path = Path.Combine(KnownFolders.NovaDownloads(_settings()), "Links", name + "." + e);
+            var dir = Path.Combine(KnownFolders.NovaDownloads(_settings()), "Links");
+            // A name already used (in the list in any state, or a file in the folder, any extension, capitals ignored)
+            // gets " (2)", " (3)"… on BOTH the shown name and the file.
+            int n = 0;
+            lock (_lock)
+            {
+                if (!_items.Any(x => x.Url == url && x.Kind != "recording"))
+                {
+                    var taken = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var x in _items)
+                    {
+                        if (!string.IsNullOrEmpty(x.Title)) taken.Add(SafeName(x.Title));
+                        if (!string.IsNullOrEmpty(x.FinalPath)) taken.Add(Path.GetFileNameWithoutExtension(x.FinalPath));
+                    }
+                    try { if (Directory.Exists(dir)) foreach (var f in Directory.GetFiles(dir)) taken.Add(Path.GetFileNameWithoutExtension(f)); } catch { }
+                    string Candidate(int k) => k == 0 ? name : name + " (" + k.ToString(CultureInfo.InvariantCulture) + ")";
+                    while (taken.Contains(Candidate(n)) && n < 1000) n = n == 0 ? 2 : n + 1;
+                }
+            }
+            if (n > 0)
+            {
+                var suffix = " (" + n.ToString(CultureInfo.InvariantCulture) + ")";
+                name += suffix;
+                title = (string.IsNullOrWhiteSpace(title) ? "Video" : title) + suffix;
+            }
+            var path = Path.Combine(dir, name + "." + e);
             return Add(title, "link", url, e, null, null, path, hls, headers);
         }
 

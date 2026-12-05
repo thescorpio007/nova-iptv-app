@@ -129,15 +129,16 @@ object DownloadCenter {
      * "Download & watch": starts (or resumes) this download right away. Another download that is running
      * waits in the queue meanwhile (it continues later from where it stopped).
      */
-    fun watchNow(context: Context, title: String, url: String, ext: String, kind: String, icon: String?, subFolder: String = ""): DownloadItem {
+    fun watchNow(context: Context, title: String, url: String, ext: String, kind: String, icon: String?, subFolder: String = "", autoNumber: Boolean = false): DownloadItem {
         val item = _items.value.firstOrNull { it.url == url && it.status != DownloadStatus.FAILED }
             ?: run {
                 val dir = com.nova.iptv.data.Locations.dirFor(
                     if (kind == ItemType.MOVIE) com.nova.iptv.data.Locations.Kind.MOVIES else com.nova.iptv.data.Locations.Kind.SERIES, subFolder,
                 )
-                val file = Folders.uniqueFile(dir, title, ext.ifBlank { "mp4" })
+                val name = if (autoNumber) uniqueTitle(dir, title) else title
+                val file = Folders.uniqueFile(dir, name, ext.ifBlank { "mp4" })
                 DownloadItem(
-                    id = UUID.randomUUID().toString(), title = title, kind = kind, url = url,
+                    id = UUID.randomUUID().toString(), title = name, kind = kind, url = url,
                     path = file.absolutePath, icon = icon, createdAt = System.currentTimeMillis(),
                     status = DownloadStatus.PAUSED,
                 ).also { add(it) }
@@ -158,7 +159,26 @@ object DownloadCenter {
         return get(item.id) ?: item
     }
 
-    fun enqueue(context: Context, title: String, url: String, ext: String, kind: String, icon: String?, subFolder: String = ""): DownloadItem {
+    /**
+     * A name that is not used yet: the title as it is, or "Title (2)", "Title (3)"… when a download of that name is in the list
+     * (any state) or a file of that name is already in the folder (any extension, capitals ignored). The shown name and
+     * the file on the box get the same number.
+     */
+    fun uniqueTitle(dir: java.io.File, title: String): String {
+        val taken = HashSet<String>()
+        _items.value.forEach {
+            taken += Folders.safeFileName(it.title).lowercase()
+            taken += java.io.File(it.path).nameWithoutExtension.lowercase()
+        }
+        dir.list()?.forEach { taken += it.substringBeforeLast('.').lowercase() }
+        fun used(t: String) = Folders.safeFileName(t).lowercase() in taken
+        if (!used(title)) return title
+        var n = 2
+        while (used("$title ($n)")) n++
+        return "$title ($n)"
+    }
+
+    fun enqueue(context: Context, title: String, url: String, ext: String, kind: String, icon: String?, subFolder: String = "", autoNumber: Boolean = false): DownloadItem {
         val existing = _items.value.firstOrNull { it.url == url && it.status != DownloadStatus.FAILED }
         if (existing != null) {
             if (existing.status == DownloadStatus.PAUSED) resume(context, existing.id)
@@ -167,10 +187,11 @@ object DownloadCenter {
         val dir = com.nova.iptv.data.Locations.dirFor(
                     if (kind == ItemType.MOVIE) com.nova.iptv.data.Locations.Kind.MOVIES else com.nova.iptv.data.Locations.Kind.SERIES, subFolder,
                 )
-        val file = Folders.uniqueFile(dir, title, ext.ifBlank { "mp4" })
+        val name = if (autoNumber) uniqueTitle(dir, title) else title
+        val file = Folders.uniqueFile(dir, name, ext.ifBlank { "mp4" })
         val item = DownloadItem(
             id = UUID.randomUUID().toString(),
-            title = title,
+            title = name,
             kind = kind,
             url = url,
             path = file.absolutePath,
