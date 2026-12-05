@@ -1,0 +1,10 @@
+crw-rw-rw- 1 root kvm 10, 232 Dec  5 07:41 /dev/kvm
+accel:
+0
+KVM (version 12) is installed and usable.
+accel
+4
+               total        used        free      shared  buff/cache   available
+Mem:           15701        1179        5942          48        8965       14522
+Swap:              0           0           0
+booted=1 after 15 s
