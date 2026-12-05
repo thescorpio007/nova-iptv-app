@@ -277,7 +277,12 @@ class CatWatch {
         private const val GAP_PACKETS = 200
 
         private fun prefs(c: Context) = c.getSharedPreferences("catwatch", Context.MODE_PRIVATE)
-        fun on(c: Context): Boolean = prefs(c).getBoolean("on", true)
+        fun on(c: Context): Boolean = prefs(c).getBoolean("on", false)
+        /** Build 87: CATWATCH is off by default — switched off once on the first start (your own choice afterwards is kept). */
+        fun migrateDefaultOff(c: Context) {
+            val p = prefs(c)
+            if (!p.getBoolean("defaultOffDone", false)) p.edit().putBoolean("on", false).putBoolean("defaultOffDone", true).apply()
+        }
         fun setOn(c: Context, v: Boolean) = prefs(c).edit().putBoolean("on", v).apply()
         fun note(c: Context): Boolean = prefs(c).getBoolean("note", true)
         fun setNote(c: Context, v: Boolean) = prefs(c).edit().putBoolean("note", v).apply()
