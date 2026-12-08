@@ -25,7 +25,7 @@ object DownloadCenter {
         // After a restart nothing is running any more.
         _items.value = storage.downloads.map {
             when (it.status) {
-                DownloadStatus.DOWNLOADING, DownloadStatus.QUEUED -> it.copy(status = DownloadStatus.PAUSED)
+                DownloadStatus.DOWNLOADING, DownloadStatus.QUEUED -> it.copy(status = DownloadStatus.PAUSED, note = "⏸ Interrupted — resumes by itself")
                 DownloadStatus.RECORDING -> it.copy(status = DownloadStatus.DONE, doneBytes = File(it.path).length())
                 else -> it
             }
@@ -210,6 +210,34 @@ object DownloadCenter {
     }
 
     private val deferred = mutableSetOf<String>()
+
+    private val retries = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    fun nextRetry(id: String): Int = retries.merge(id, 1) { x, y -> x + y } ?: 1
+    fun resetRetries(id: String) { if (retries.isNotEmpty()) retries.remove(id) }
+
+    /** Note on a download that stepped aside because you opened a stream on its server (1-connection account). */
+    const val AUTO_NOTE = "⏸ Paused while you watch — resumes by itself"
+
+    /**
+     * You opened a stream (film, episode, channel, link) on this server and the account allows only one connection:
+     * its running download steps aside. Not for downloads the player itself feeds from.
+     */
+    fun pauseForWatching(context: Context, url: String) {
+        val acc = accountOf(url) ?: return
+        val allowed = storage.maxConnections(acc.id).takeIf { it > 0 } ?: 1
+        if (allowed >= 2) return
+        _items.value.filter {
+            (it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.QUEUED) &&
+                accountOf(it.url)?.id == acc.id && !FilmKeep.attached(it.id)
+        }.forEach { d -> update(d.id) { it.copy(status = DownloadStatus.PAUSED, speed = 0, note = AUTO_NOTE) } }
+    }
+
+    /** The player closed: downloads that stepped aside continue in the background until they are complete. */
+    fun resumeAutoPaused(context: Context) {
+        _items.value.filter { it.status == DownloadStatus.PAUSED && it.note?.startsWith("⏸") == true }
+            .forEach { d -> update(d.id) { it.copy(status = DownloadStatus.QUEUED, error = null, note = null) } }
+        if (_items.value.any { it.status == DownloadStatus.QUEUED }) DownloadService.start(context)
+    }
 
     /** Downloads that waited for the player (accounts with 1 connection) start now. */
     fun startDeferred(context: Context) {

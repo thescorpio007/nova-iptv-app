@@ -37,6 +37,12 @@ class PieceMap(val total: Long, private val sidecar: File) {
             val total = java.nio.ByteBuffer.wrap(bytes, 0, 8).long
             val m = PieceMap(total, f)
             for (i in 0 until m.count) if (8 + i < bytes.size && bytes[8 + i].toInt() == 1) m.done[i] = true
+            // Newer records also keep how much of each unfinished piece is already saved (4 bytes each).
+            val base = 8 + m.count
+            if (bytes.size >= base + m.count * 4) {
+                val bb = java.nio.ByteBuffer.wrap(bytes, base, m.count * 4)
+                for (i in 0 until m.count) { val v = bb.int; if (!m.done[i] && v > 0) m.progress.set(i, v.toLong().coerceAtMost(m.end(i) - m.start(i))) }
+            }
             return m
         }
     }
@@ -103,9 +109,10 @@ class PieceMap(val total: Long, private val sidecar: File) {
     @Synchronized fun unfinish(i: Int) { busy[i] = false; done[i] = false; progress.set(i, 0); save() }
 
     @Synchronized fun save() {
-        val buf = java.nio.ByteBuffer.allocate(8 + count)
+        val buf = java.nio.ByteBuffer.allocate(8 + count + count * 4)
         buf.putLong(total)
         done.forEach { buf.put(if (it) 1 else 0) }
+        for (i in 0 until count) buf.putInt(if (done[i]) 0 else progress.get(i).coerceIn(0, Int.MAX_VALUE.toLong()).toInt())
         runCatching { sidecar.writeBytes(buf.array()) }
     }
 }
@@ -213,6 +220,7 @@ class PieceDownload(
                                 continue
                             }
                             map.finished(i)
+                            DownloadCenter.resetRetries(id)
                             lastDone = i
                             errors.set(0)
                         } catch (e: Exception) {
@@ -258,7 +266,15 @@ class PieceDownload(
                 DownloadCenter.update(id) { it.copy(connections = 1, doneBytes = 0, note = "The website refused several connections → downloading with 1") }
                 return false
             }
-            running() -> DownloadCenter.update(id) { it.copy(status = DownloadStatus.FAILED, error = "Too many errors from the server", speed = 0) }
+            running() -> {
+                // The server did not answer: try again by itself (every minute, up to ~30 times) until the film is complete.
+                val n = DownloadCenter.nextRetry(id)
+                if (n <= 30) {
+                    DownloadCenter.update(id) { it.copy(note = "Server not answering — trying again in 1 min (try $n)", speed = 0) }
+                    for (sec in 1..60) { if (!running()) break; runCatching { Thread.sleep(1000) } }
+                    if (running()) DownloadCenter.update(id) { it.copy(status = DownloadStatus.QUEUED, error = null, note = null) }
+                } else DownloadCenter.update(id) { it.copy(status = DownloadStatus.FAILED, error = "Too many errors from the server", speed = 0) }
+            }
             else -> DownloadCenter.update(id) { it.copy(speed = 0) }
         }
         return true

@@ -965,6 +965,10 @@ class PlayerActivity : ComponentActivity() {
         startSession(item, quiet)
         // Status dots: this server's connection is now the player's (a check running there stops).
         StreamCheck.playing(if (item.isLocal) null else item.saved.accountId)
+        // 1-connection server: a download of the same server steps aside while you watch, and resumes when you leave.
+        if (!item.isLocal && item.downloadId == null && item.url.startsWith("http", ignoreCase = true)) {
+            runCatching { DownloadCenter.pauseForWatching(applicationContext, item.url) }
+        }
         hideNextCard()
         nextCancelled = false
         extraSubtitle = null
@@ -5071,6 +5075,7 @@ class PlayerActivity : ComponentActivity() {
     override fun onDestroy() {
         com.nova.iptv.data.MemLog.what = ""
         runCatching { com.nova.iptv.download.DownloadCenter.startDeferred(applicationContext) }
+        runCatching { com.nova.iptv.download.DownloadCenter.resumeAutoPaused(applicationContext) }
         orientationListener?.disable()
         soundDeviceCallback?.let { cb -> if (android.os.Build.VERSION.SDK_INT >= 23) runCatching { (getSystemService(AUDIO_SERVICE) as android.media.AudioManager).unregisterAudioDeviceCallback(cb) } }
         if (castFrom != null && com.nova.iptv.data.Cast.generation.value == castGen) com.nova.iptv.data.Cast.restoreQueue()

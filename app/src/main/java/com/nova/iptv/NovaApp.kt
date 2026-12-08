@@ -87,6 +87,7 @@ class NovaApp : Application() {
         runCatching { com.nova.iptv.player.CatWatch.migrateDefaultOff(this) }
         com.nova.iptv.data.NovaRecord.event("START", "Nova " + runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() + " started")
         DownloadCenter.init(storage)
+        runCatching { DownloadCenter.resumeAutoPaused(this) } // stepped aside for a stream when Nova was closed: continue
         com.nova.iptv.download.DownloadVerify.init(this)
         // 📼 Leftover hidden live buffers (power cut, restart, crash): deleted at once, in the background.
         runCatching { com.nova.iptv.download.LiveBuffer.cleanAtStart(this) }

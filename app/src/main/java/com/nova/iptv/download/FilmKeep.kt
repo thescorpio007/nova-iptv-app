@@ -167,6 +167,28 @@ object FilmKeep {
                     placed += len
                     if (!leaveBuffer) f.delete()
                 }
+                // The part of the segment that was still being filled: everything saved is used (the downloader continues inside that piece).
+                buf.partialSegment()?.let { (i, n) ->
+                    val f = buf.segmentFile(i)
+                    if (i < map.count && !map.done[i] && f.exists()) {
+                        val len = minOf(n, f.length(), map.end(i) - map.start(i))
+                        if (len > 0) {
+                            out.seek(i * ReadAheadBuffer.SEG)
+                            f.inputStream().use { inp ->
+                                var left = len
+                                while (left > 0) {
+                                    val k = inp.read(tmp, 0, minOf(tmp.size.toLong(), left).toInt())
+                                    if (k < 0) break
+                                    out.write(tmp, 0, k); left -= k
+                                }
+                                val written = len - left
+                                if (written >= map.end(i) - map.start(i)) map.done[i] = true else map.progress.set(i, written)
+                                placed += written
+                            }
+                            if (!leaveBuffer) f.delete()
+                        }
+                    }
+                }
             }
         }.onFailure { Log.w("NovaTest", "FILMKEEP join failed: ${it.message}") }
         if (!leaveBuffer) runCatching { buf.dir.deleteRecursively() }

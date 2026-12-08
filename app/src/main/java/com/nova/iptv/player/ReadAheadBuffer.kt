@@ -120,6 +120,11 @@ class ReadAheadBuffer(
 
     fun segmentFile(i: Int): File = segFile(i)
 
+    /** The segment that was still being filled when the connection stopped: (index, bytes saved). Used by the hand-over. */
+    fun partialSegment(): Pair<Int, Long>? = lock.withLock {
+        if (partialSeg >= 0 && partialEnd > segStart(partialSeg)) partialSeg to (partialEnd - segStart(partialSeg)) else null
+    }
+
     /** Stops downloading and waits for it, but keeps the segments on disk (they become the download). */
     fun closeKeep() {
         lock.withLock { closed = true; changed.signalAll() }
