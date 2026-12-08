@@ -5052,6 +5052,7 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onDestroy() {
         com.nova.iptv.data.MemLog.what = ""
+        runCatching { com.nova.iptv.download.DownloadCenter.startDeferred(applicationContext) }
         orientationListener?.disable()
         soundDeviceCallback?.let { cb -> if (android.os.Build.VERSION.SDK_INT >= 23) runCatching { (getSystemService(AUDIO_SERVICE) as android.media.AudioManager).unregisterAudioDeviceCallback(cb) } }
         if (castFrom != null && com.nova.iptv.data.Cast.generation.value == castGen) com.nova.iptv.data.Cast.restoreQueue()

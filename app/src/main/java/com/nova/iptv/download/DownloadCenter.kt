@@ -181,10 +181,10 @@ object DownloadCenter {
         return "$title ($n)"
     }
 
-    fun enqueue(context: Context, title: String, url: String, ext: String, kind: String, icon: String?, subFolder: String = "", autoNumber: Boolean = false): DownloadItem {
+    fun enqueue(context: Context, title: String, url: String, ext: String, kind: String, icon: String?, subFolder: String = "", autoNumber: Boolean = false, deferStart: Boolean = false): DownloadItem {
         val existing = _items.value.firstOrNull { it.url == url && it.status != DownloadStatus.FAILED }
         if (existing != null) {
-            if (existing.status == DownloadStatus.PAUSED) resume(context, existing.id)
+            if (existing.status == DownloadStatus.PAUSED && !deferStart) resume(context, existing.id)
             return existing
         }
         val dir = com.nova.iptv.data.Locations.dirFor(
@@ -201,10 +201,20 @@ object DownloadCenter {
             path = file.absolutePath,
             icon = icon,
             createdAt = System.currentTimeMillis(),
+            status = if (deferStart) DownloadStatus.PAUSED else DownloadStatus.QUEUED,
+            note = if (deferStart) "Starts when you leave the player (your account allows 1 connection)" else null,
         )
         add(item)
-        DownloadService.start(context)
+        if (deferStart) { synchronized(deferred) { deferred.add(item.id) } } else DownloadService.start(context)
         return item
+    }
+
+    private val deferred = mutableSetOf<String>()
+
+    /** Downloads that waited for the player (accounts with 1 connection) start now. */
+    fun startDeferred(context: Context) {
+        val ids = synchronized(deferred) { deferred.toList().also { deferred.clear() } }
+        ids.forEach { id -> if (get(id)?.status == DownloadStatus.PAUSED) resume(context, id) }
     }
 
     fun pause(id: String) = update(id) {

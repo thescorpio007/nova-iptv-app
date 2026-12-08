@@ -99,6 +99,9 @@ class PieceMap(val total: Long, private val sidecar: File) {
 
     @Synchronized fun failed(i: Int) { busy[i] = false }
 
+    /** A piece that was counted as saved but could not be closed cleanly on the drive: fetch it again. */
+    @Synchronized fun unfinish(i: Int) { busy[i] = false; done[i] = false; progress.set(i, 0); save() }
+
     @Synchronized fun save() {
         val buf = java.nio.ByteBuffer.allocate(8 + count)
         buf.putLong(total)
@@ -177,6 +180,8 @@ class PieceDownload(
         val rangeRefused = java.util.concurrent.atomic.AtomicBoolean(false)
         val workers = (1..connections).map {
             Thread({
+              var lastDone = -1
+              try {
                 RandomAccessFile(file, "rw").use { raf ->
                     while (running() && !rangeRefused.get() && errors.get() < 12) {
                         val i = map.next() ?: break
@@ -208,6 +213,7 @@ class PieceDownload(
                                 continue
                             }
                             map.finished(i)
+                            lastDone = i
                             errors.set(0)
                         } catch (e: Exception) {
                             map.failed(i)
@@ -219,6 +225,14 @@ class PieceDownload(
                         }
                     }
                 }
+              } catch (e: java.io.IOException) {
+                // The drive refused to close the file (EIO). Silent when the download was deleted or stopped;
+                // otherwise the last piece is not trusted and is fetched again.
+                if (running()) {
+                    if (lastDone >= 0) map.unfinish(lastDone)
+                    Log.i("NovaTest", "PIECES ${start.title}: file close failed (${e.message}) → last piece will be fetched again")
+                }
+              }
             }, "NovaPiece$it").also { t -> t.start() }
         }
         var last = 0L
