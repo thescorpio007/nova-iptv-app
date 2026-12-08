@@ -228,16 +228,16 @@ object Cast {
                             if (!canStartFromBackground()) return 409 to err("${LocalShare.deviceName(app)} can't show the question now — open Nova on it (or allow “Display over other apps”).")
                             if (asking.value != null) return 409 to err("${LocalShare.deviceName(app)} is already asking about another item — try again in a moment.")
                             val host = runCatching { Uri.parse(url).host }.getOrNull() ?: "this device"
-                            val ask = Asking(from, p.optString("title").ifBlank { "Video" }, host, action, System.currentTimeMillis() + 20_000)
+                            val ask = Asking(from, p.optString("title").ifBlank { "Video" }, host, action, System.currentTimeMillis() + 5_000)
                             asking.value = ask
-                            // Playing: it loads now, behind the box (paused), so it starts at once on Accept / after 20 s.
+                            // Playing: it loads now, behind the box (paused), so it starts at once on Accept / after 5 s.
                             val preload = action == "play" || p.optBoolean("stream")
                             if (preload) { holding = true; playHere(p, from) }
                             Handler(Looper.getMainLooper()).postDelayed({
                                 runCatching { app.startActivity(Intent(app, com.nova.iptv.ui.CastAcceptActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
                             }, if (preload) 400L else 0L)
                             Log.i(TAG, "asked: $from wants to $action ${ask.title}")
-                            val yes = runCatching { ask.answer.get(25, java.util.concurrent.TimeUnit.SECONDS) }.getOrNull()
+                            val yes = runCatching { ask.answer.get(12, java.util.concurrent.TimeUnit.SECONDS) }.getOrNull()
                             asking.value = null
                             holding = false
                             when (yes) {
@@ -539,7 +539,7 @@ object Cast {
     /** "ok", "ok-hidden" (the TV couldn't come to the front: open Nova on it), "pair", or what went wrong. */
     suspend fun play(tv: Tv, payload: JSONObject): String = withContext(Dispatchers.IO) {
         val secret = secretFor(tv.id) ?: return@withContext "pair"
-        // The other device asks its user first (up to 60 s): this call waits for the answer.
+        // The other device asks its user first (about 5 s): this call waits for the answer.
         val (code, o) = post(tv, "/cast/play", base().put("data", seal(payload.toString(), secret)), 75)
         when {
             code == 200 -> { lastTv = tv.id; if (o.optBoolean("shown", true)) "ok" else "ok-hidden" }

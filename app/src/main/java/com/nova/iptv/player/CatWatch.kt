@@ -278,10 +278,11 @@ class CatWatch {
 
         private fun prefs(c: Context) = c.getSharedPreferences("catwatch", Context.MODE_PRIVATE)
         fun on(c: Context): Boolean = prefs(c).getBoolean("on", false)
-        /** Build 87: CATWATCH is off by default — switched off once on the first start (your own choice afterwards is kept). */
+        /** CATWATCH is off by default and switched off again at every update (first start of each new build); within a build your choice is kept. */
         fun migrateDefaultOff(c: Context) {
             val p = prefs(c)
-            if (!p.getBoolean("defaultOffDone", false)) p.edit().putBoolean("on", false).putBoolean("defaultOffDone", true).apply()
+            val build = com.nova.iptv.BuildConfig.VERSION_CODE
+            if (p.getInt("forcedOffBuild", 0) != build) p.edit().putBoolean("on", false).putInt("forcedOffBuild", build).apply()
         }
         fun setOn(c: Context, v: Boolean) = prefs(c).edit().putBoolean("on", v).apply()
         fun note(c: Context): Boolean = prefs(c).getBoolean("note", true)

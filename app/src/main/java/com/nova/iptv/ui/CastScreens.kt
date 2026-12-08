@@ -163,7 +163,7 @@ private fun CastPanel(item: PlayItem, positionMs: Long, onSent: ((Boolean) -> Un
         val list = Cast.findTvs(context)
         tvs = list
         // One paired TV (or the last one used): send by itself after 10 s.
-        if (list.firstOrNull()?.let { it.paired && it.receiving && (list.size == 1 || it.id == Cast.lastTv) } == true) countdown = 10
+        if (list.firstOrNull()?.let { it.paired && it.receiving && (list.size == 1 || it.id == Cast.lastTv) } == true) countdown = 5
     }
     LaunchedEffect(countdown) {
         if (countdown > 0) { delay(1000); if (countdown > 0) countdown-- }
@@ -261,7 +261,7 @@ private fun CastPanel(item: PlayItem, positionMs: Long, onSent: ((Boolean) -> Un
                 if (onSent != null && (!canChoose || action != "download")) CheckLine("Stop playing on this device", stopPhone) { stopPhone = it; countdown = -1 }
                 if (item.isLocal) Text("This video is on the phone: the phone streams it to the TV (keep it on this Wi-Fi).", fontSize = 12.sp, color = Color(0xFF9FB3E0))
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                waitingFor?.let { Text("Waiting for $it to accept… (up to 60 s)", fontSize = 13.sp, color = Color(0xFFFFD27A)) }
+                waitingFor?.let { Text("Waiting for $it to accept… (about 5 s)", fontSize = 13.sp, color = Color(0xFFFFD27A)) }
                 message?.let { Text(it, color = Color(0xFFFFB4A8), fontSize = 13.sp) }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Column(Modifier.weight(1f)) {
@@ -399,10 +399,10 @@ class CastAcceptActivity : ComponentActivity() {
         setContent {
             NovaTheme {
                 val ask by Cast.asking.collectAsStateWithLifecycle()
-                var left by remember { mutableIntStateOf(20) }
+                var left by remember { mutableIntStateOf(5) }
                 LaunchedEffect(ask) { if (ask == null) finish() }
                 LaunchedEffect(Unit) {
-                    // No answer = it starts by itself after 20 s (Cancel is the only way to stop it).
+                    // No answer = it starts by itself after 5 s (Cancel is the only way to stop it).
                     while (left > 0) { delay(1000); left-- }
                     answer(true)
                 }
@@ -542,8 +542,8 @@ class DlnaAskActivity : ComponentActivity() {
         setContent {
             NovaTheme {
                 val ask by com.nova.iptv.data.Dlna.asking.collectAsStateWithLifecycle()
-                var left by remember { mutableIntStateOf(10) }
-                LaunchedEffect(ask) { if (ask == null) finish() else left = 10 }
+                var left by remember { mutableIntStateOf(5) }
+                LaunchedEffect(ask) { if (ask == null) finish() else left = 5 }
                 LaunchedEffect(ask, left) {
                     val a = ask ?: return@LaunchedEffect
                     if (left > 0) { delay(1000); left-- } else com.nova.iptv.data.Dlna.accept(a)
