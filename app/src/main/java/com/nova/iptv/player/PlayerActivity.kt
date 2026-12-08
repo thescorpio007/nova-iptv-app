@@ -748,6 +748,18 @@ class PlayerActivity : ComponentActivity() {
         root.addView(recoveryBadge, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
             topMargin = dp(18)
         })
+        // 📶 A video sent from a phone: the speed this device receives, in a small badge (top left).
+        speedBadge = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTypeface(typeface, Typeface.BOLD)
+            setPadding(dp(10), dp(4), dp(10), dp(4))
+            background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(0xCC10223F.toInt()) }
+            visibility = View.GONE
+        }
+        root.addView(speedBadge, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply {
+            topMargin = dp(54); leftMargin = dp(16)
+        })
         root.addView(vod.panel)
         buildChannelPanel(root)
         buildRecentBar(root)
@@ -3296,6 +3308,16 @@ class PlayerActivity : ComponentActivity() {
                 if (p != null && item != null && com.nova.iptv.data.Cast.generation.value == castGen) {
                     com.nova.iptv.data.Cast.now = com.nova.iptv.data.Cast.Now(item.title, p.currentPosition, if (item.isLive) 0 else p.duration.coerceAtLeast(0), p.playWhenReady)
                 }
+                // 📶 Receiving speed of this device while a phone's video plays here.
+                speedBadge?.let { b ->
+                    val sp = com.nova.iptv.data.NetMeter.speeds()
+                    if (sp != null) {
+                        val low = player?.playWhenReady == true && sp.first < com.nova.iptv.data.NetMeter.LOW
+                        b.text = "⬇ " + com.nova.iptv.data.NetMeter.mb(sp.first) + (if (sp.second >= 100 * 1024) "   ⬆ " + com.nova.iptv.data.NetMeter.mb(sp.second) else "") + (if (low) "  ⚠ slow" else "")
+                        (b.background as? GradientDrawable)?.setColor(if (low) 0xEEFF6B3D.toInt() else 0xCC10223F.toInt())
+                        b.visibility = View.VISIBLE
+                    }
+                }
                 handler.postDelayed(this, 1000)
             }
         }
@@ -4353,6 +4375,7 @@ class PlayerActivity : ComponentActivity() {
     private var loopPosSince = 0L
     private var everReadyOnce = false
     private var recoveryBadge: TextView? = null
+    private var speedBadge: TextView? = null
     private val hideRecoveryTask = Runnable { recoveryBadge?.visibility = View.GONE }
 
     /** 🔧 Orange notice at the top: Nova repaired something by itself (shown for 10 s). */

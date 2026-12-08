@@ -56,6 +56,12 @@ fun DownloadsScreen(vm: MainViewModel, onPlay: PlayFn) {
                 modifier = Modifier.padding(bottom = 4.dp),
             )
         }
+        val missingN = items.count { it.status == com.nova.iptv.data.DownloadStatus.FAILED && it.error?.startsWith("File missing") == true }
+        if (missingN > 0) item {
+            androidx.compose.material3.OutlinedButton(onClick = { com.nova.iptv.download.DownloadCenter.removeMissing() }) {
+                Text("🧹 Remove $missingN entries whose file is missing")
+            }
+        }
         if (!com.nova.iptv.data.Cast.isTv(context)) item {
             androidx.compose.material3.OutlinedButton(onClick = { CastSendActivity.pickVideo(context) }) {
                 Text("📺 Play a video from this phone on the TV…")

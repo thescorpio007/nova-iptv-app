@@ -35,6 +35,24 @@ object DownloadCenter {
 
     fun get(id: String): DownloadItem? = _items.value.firstOrNull { it.id == id }
 
+    fun accountsList(): List<com.nova.iptv.data.Account> = runCatching { storage.accounts }.getOrDefault(emptyList())
+
+    /** Several items at once (found by the folder scan). */
+    fun addAll(list: List<DownloadItem>) {
+        if (list.isEmpty()) return
+        synchronized(lock) {
+            _items.value = list + _items.value
+            storage.downloads = _items.value
+        }
+    }
+
+    /** Entries whose file is gone ("File missing") are removed from the list. */
+    fun removeMissing(): Int {
+        val gone = _items.value.filter { it.status == DownloadStatus.FAILED && it.error?.startsWith("File missing") == true }
+        gone.forEach { remove(it.id, deleteFile = false) }
+        return gone.size
+    }
+
     fun add(item: DownloadItem) {
         synchronized(lock) {
             _items.value = listOf(item) + _items.value
@@ -44,6 +62,7 @@ object DownloadCenter {
 
     fun update(id: String, persist: Boolean = true, change: (DownloadItem) -> DownloadItem) {
         var finished = false
+        var changedTo: String? = null
         synchronized(lock) {
             val before = _items.value.firstOrNull { it.id == id }?.status
             _items.value = _items.value.map { if (it.id == id) change(it) else it }
@@ -53,11 +72,14 @@ object DownloadCenter {
                 lastSave = now
             }
             val after = _items.value.firstOrNull { it.id == id }
+            if (after != null && before != after.status) changedTo = after.status
             finished = before != DownloadStatus.DONE && after != null && after.status == DownloadStatus.DONE &&
                 after.parts == 0 && (after.kind == ItemType.MOVIE || after.kind == ItemType.EPISODE)
         }
         // ✔ A film that just finished is checked (and corrected) in the background.
         if (finished) DownloadVerify.schedule(id)
+        // The folder's own record follows the download (started, paused, done) so a drive carries its knowledge along.
+        if (changedTo == DownloadStatus.DONE || changedTo == DownloadStatus.PAUSED || changedTo == DownloadStatus.DOWNLOADING) FolderScan.writeManifest(id)
     }
 
     fun remove(id: String, deleteFile: Boolean) {
@@ -67,6 +89,7 @@ object DownloadCenter {
             storage.downloads = _items.value
         }
         if (deleteFile) runCatching { File(item.path).delete() }
+        if (deleteFile) runCatching { FolderScan.forget(item.path) }
         // The progress records go with the film (otherwise a new download of it would believe pieces are saved that are not).
         if (deleteFile) runCatching { Sidecar.clear(item.path); com.nova.iptv.download.PieceMap.forget(id) }
         if (deleteFile && item.kind == "recording") runCatching {

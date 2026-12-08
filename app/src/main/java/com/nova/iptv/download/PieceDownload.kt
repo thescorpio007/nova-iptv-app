@@ -250,6 +250,7 @@ class PieceDownload(
             DownloadCenter.update(id, persist = false) { it.copy(doneBytes = done, totalBytes = total, speed = done - last, error = null) }
             last = done
             progress(start.title, total, done)
+            FolderScan.writeManifest(id, force = false)
         }
         workers.forEach { runCatching { it.join() } }
         when {

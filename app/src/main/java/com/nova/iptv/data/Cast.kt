@@ -209,6 +209,8 @@ object Cast {
                         JSONObject().put("title", it.title).put("pos", it.pos).put("dur", it.dur).put("playing", it.playing)
                     } ?: JSONObject().put("idle", true)).also { j ->
                         castError?.let { j.put("error", it) }
+                        // This device's own network speed (bytes/s), shown in the sender's popup.
+                        NetMeter.speeds()?.let { (dn, upv) -> j.put("rx", dn).put("tx", upv) }
                         dlUrl?.let { u -> com.nova.iptv.download.DownloadCenter.items.value.firstOrNull { it.url == u }?.let { d ->
                             j.put("dl", if (d.totalBytes > 0) (d.doneBytes * 100 / d.totalBytes).toInt().coerceIn(0, 100) else 0).put("dlState", d.status.toString())
                         } }

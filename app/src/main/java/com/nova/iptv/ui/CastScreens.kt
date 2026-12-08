@@ -313,6 +313,10 @@ private fun RemotePanel(
     var ended by remember { mutableStateOf(false) }
     var dl by remember { mutableStateOf(-1) }
     var failed by remember { mutableStateOf<String?>(null) }
+    // Speeds in bytes/s (-1 = unknown): this phone down / up, and what the TV receives.
+    var phoneDown by remember { mutableStateOf(-1L) }
+    var phoneUp by remember { mutableStateOf(-1L) }
+    var tvRx by remember { mutableStateOf(-1L) }
     val downloadOnly = action == "download"
     val streaming by Cast.streaming.collectAsStateWithLifecycle()
     LaunchedEffect(tv.id) {
@@ -320,6 +324,8 @@ private fun RemotePanel(
         while (true) {
             val s = Cast.status(tv)
             if (s != null && s.has("dl")) dl = s.optInt("dl", -1)
+            com.nova.iptv.data.NetMeter.speeds()?.let { (dn, upv) -> phoneDown = dn; phoneUp = upv }
+            tvRx = if (s != null && s.has("rx")) s.optLong("rx", -1L) else -1L
             failed = if (s != null && s.has("error")) s.optString("error").ifBlank { "could not open it" } else null
             if (s != null && !s.optBoolean("idle")) {
                 idle = 0
@@ -358,6 +364,19 @@ private fun RemotePanel(
     if (!item.isLive && dur > 0 && !downloadOnly) {
         LinearProgressIndicator(progress = { (pos.toFloat() / dur).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
         Text("${clock(pos)} / ${clock(dur)}", fontSize = 13.sp, color = Color(0xFF9FB3E0))
+    }
+    // 📶 Speeds, refreshed every 2 s: what this phone sends to the TV, what it downloads, what the TV receives.
+    val slow = com.nova.iptv.data.NetMeter.LOW
+    val orange = Color(0xFFFFB86B)
+    val blue = Color(0xFF9FB3E0)
+    if (streaming && phoneUp >= 0) {
+        val low = playing && !downloadOnly && phoneUp < slow
+        Text("⬆ This phone → ${tv.name}: ${com.nova.iptv.data.NetMeter.mb(phoneUp)}" + (if (low) " — slow, the picture may stop" else ""), fontSize = 13.sp, color = if (low) orange else blue)
+    }
+    if (phoneDown >= 50 * 1024) Text("⬇ This phone is downloading: ${com.nova.iptv.data.NetMeter.mb(phoneDown)}", fontSize = 13.sp, color = blue)
+    if (tvRx >= 0 && !ended) {
+        val low = playing && !downloadOnly && !streaming && tvRx < slow && !item.isLocal
+        Text("⬇ ${tv.name} is receiving: ${com.nova.iptv.data.NetMeter.mb(tvRx)}" + (if (low) " — slow, the picture may stop" else ""), fontSize = 13.sp, color = if (low) orange else blue)
     }
     if (streaming) Text("This phone is streaming the video: keep it on this Wi-Fi. The screen can turn off; the notification keeps it running.", fontSize = 12.sp, color = Color(0xFF9FB3E0))
     if (!downloadOnly) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
