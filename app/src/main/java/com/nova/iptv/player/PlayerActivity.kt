@@ -1076,6 +1076,9 @@ class PlayerActivity : ComponentActivity() {
             }
             readAhead = ReadAheadBuffer(item.url, app.http, app.storage.userAgent, dir, usable).also { it.start() }
         }
+        // ⬇📺 Download & watch: the buffer that feeds the player becomes the download (same connection).
+        if (item.autoDownload && mode != SourceMode.VOD_DISK) autoDownloadNow(item)
+        else if (item.autoDownload) handler.postDelayed({ if (current?.url == item.url) autoDownloadNow(item) }, 6_000)
 
         val p = ensurePlayer(mode)
         // 🔊 French first (when the video has several sound tracks).
@@ -3300,6 +3303,21 @@ class PlayerActivity : ComponentActivity() {
         val choice = app.storage.playerFor(item.kind)
         val pkg = choice.takeIf { it != "builtin" && it != "ask" }
         if (ExternalPlayer.open(this, item, pkg)) { keepLive = item.isLive; finish() }
+    }
+
+    /** Download & watch: adopts the film's buffer; without a buffer (HLS, read-ahead off) a normal download is added. */
+    private fun autoDownloadNow(item: PlayItem) {
+        val ext = item.downloadExt ?: return
+        if (DownloadCenter.isDownloaded(item.url)) return
+        // Already in the list (started earlier): it carries on by itself, nothing is deleted or restarted.
+        if (!FilmKeep.owns(readAhead) && DownloadCenter.items.value.any { it.url == item.url && it.status != com.nova.iptv.data.DownloadStatus.FAILED }) return
+        if (FilmKeep.adopt(this, readAhead, item.title, item.url, ext, item.saved.type, item.saved.icon)) {
+            Log.i("NovaTest", "DOWNLOAD&WATCH ${item.title}: buffer adopted, 1 connection")
+            return
+        }
+        val one = app.storage.maxConnections(item.saved.accountId) < 2
+        runCatching { DownloadCenter.enqueue(this, item.title, item.url, ext, item.saved.type, item.saved.icon, deferStart = one) }
+        Log.i("NovaTest", "DOWNLOAD&WATCH ${item.title}: normal download added (deferred=$one)")
     }
 
     private fun downloadCurrent() {

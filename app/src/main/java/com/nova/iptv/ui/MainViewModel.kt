@@ -1936,31 +1936,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * "Download & watch" a film: plays the film normally (like Play) and downloads it in the background.
-     * An account that allows only 1 connection downloads after you leave the player.
+     * "Download & watch" a film: plays the film normally (like Play); a few seconds in, the player's buffer
+     * becomes the download and the same single connection keeps saving the film.
      */
     fun downloadAndWatchMovie(m: Movie): PlayItem? {
         val base = movieItem(m) ?: return null
         checkStoragePermission()
-        DownloadCenter.enqueue(nova, m.name, base.url, m.extension, ItemType.MOVIE, m.icon,
-            com.nova.iptv.data.Locations.subFolderFor(com.nova.iptv.data.Locations.Kind.MOVIES, title = m.name),
-            deferStart = oneConnection(m.accountId))
-        return base.copy(downloadId = null)
+        // Plays like Play; the player turns its buffer into the download (see PlayerActivity.autoDownloadNow).
+        return base.copy(downloadId = null, autoDownload = true)
     }
 
-    private fun oneConnection(accountId: String) = storage.maxConnections(accountId) < 2
-
-    /** "Download & watch" an episode: plays normally and downloads in the background. */
+    /** "Download & watch" an episode: plays normally; the player turns its buffer into the download. */
     fun downloadAndWatchEpisode(info: SeriesInfo, e: Episode): PlayItem? {
         val acc = account(info.series.accountId) ?: return null
         checkStoragePermission()
-        val code = "S%02dE%02d".format(e.season, e.episodeNum)
-        val title = "${info.series.name} $code ${e.title}".trim()
         val url = api.episodeUrl(acc, e.id, e.extension)
-        DownloadCenter.enqueue(nova, title, url, e.extension, ItemType.EPISODE, e.image ?: info.series.cover,
-            com.nova.iptv.data.Locations.subFolderFor(com.nova.iptv.data.Locations.Kind.SERIES, show = info.series.name, season = e.season),
-            deferStart = oneConnection(info.series.accountId))
-        return PlayItem(saved(e, info.series), url, isLive = false, subtitle = e.plot)
+        return PlayItem(saved(e, info.series), url, isLive = false, subtitle = e.plot, downloadExt = e.extension, autoDownload = true)
     }
 
     /** A download that is still running: watched from its original address (the download is not touched). */

@@ -46,6 +46,8 @@ data class PlayItem(
     val seriesKey: String? = null,
     /** ● A recording: where to start — [START_RESUME], 0 (from the start) or [START_NEWEST]. */
     val startAt: Long = START_RESUME,
+    /** "Download & watch": plays normally; a few seconds in, the film's buffer becomes the download (1 connection). */
+    val autoDownload: Boolean = false,
 ) {
     companion object {
         const val START_RESUME = -1L
