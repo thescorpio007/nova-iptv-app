@@ -332,6 +332,17 @@ private fun RemotePanel(
     Text(if (downloadOnly) "✔ ${tv.name} accepted — downloading" else "📡 Playing on ${tv.name}", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = GREEN)
     Text(item.title, fontSize = 14.sp, maxLines = 2)
     if (hiddenNote) Text("Nova couldn't come to the front on the TV: open Nova there (or allow it “Display over other apps” in the TV's settings).", fontSize = 12.sp, color = Color(0xFFFFD27A))
+    // A plain web link the TV could not open: download it here and stream it to the TV while it downloads (once, by itself).
+    val plainLink = !item.isLive && !item.isLocal && item.url.startsWith("http", true) && !downloadOnly
+    var autoFallback by remember(tv.id) { mutableStateOf(false) }
+    LaunchedEffect(failed) {
+        if (failed != null && plainLink && !autoFallback) {
+            autoFallback = true
+            android.widget.Toast.makeText(context, "The TV could not open the link — downloading here and streaming it instead", Toast.LENGTH_LONG).show()
+            com.nova.iptv.ui.LinkActions.downloadAndStream(context, item.url, item.title)
+            onClose()
+        }
+    }
     failed?.let { err ->
         Text("⚠ It did not play on ${tv.name}: $err", fontSize = 13.sp, color = Color(0xFFFFB4A8))
         if (canRetryStream) {

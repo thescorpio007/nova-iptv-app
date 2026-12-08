@@ -164,6 +164,45 @@ object LinkActions {
         }
     }
 
+    /**
+     * ⬇📺 Download on this phone and stream it to the TV while it downloads: only the phone talks to the site, the TV plays
+     * what is already saved (about 15 s of video first), growing as the download goes on.
+     */
+    fun downloadAndStream(context: Context, url: String, name: String? = null) {
+        remember(context, url)
+        val app = context.applicationContext
+        checked(app, url, "download & stream") { p ->
+            if (p.kind == Kind.HLS_LIVE || p.kind == Kind.M3U_LIST) {
+                toast(app, "A live stream can't be downloaded — send its link instead")
+                return@checked
+            }
+            val label = name?.takeIf { it.isNotBlank() } ?: title(url).substringBeforeLast('.')
+            val hls = HlsDownload.isHls(url)
+            val d = DownloadCenter.watchNow(app, label, url, ext(url), ItemType.MOVIE, null, autoNumber = true)
+            toast(app, "⬇ Downloading on this phone — the TV starts in a few seconds")
+            Log.i("NovaTest", "LINK download & stream $label")
+            android.os.Handler(android.os.Looper.getMainLooper()).post(object : Runnable {
+                var waited = 0
+                override fun run() {
+                    val cur = DownloadCenter.get(d.id)
+                    val ready = cur != null && (cur.status == com.nova.iptv.data.DownloadStatus.DONE ||
+                        (if (hls) cur.partsDone >= 3 else cur.doneBytes >= 8L * 1024 * 1024))
+                    when {
+                        cur == null || cur.status == com.nova.iptv.data.DownloadStatus.FAILED -> toast(app, "The download failed — nothing to stream")
+                        ready -> {
+                            val x = DownloadCenter.get(d.id) ?: return
+                            val playUrl = if (hls) HlsDownload.playUrl(x.id) else "nova-dl://${x.id}/video.${x.path.substringAfterLast('.', "mp4")}"
+                            val item = PlayItem(SavedItem(ItemType.MOVIE, url, label, accountId = "link"), playUrl, isLive = false, temporary = true, downloadId = x.id)
+                            com.nova.iptv.data.Cast.open(app, item, 0)
+                        }
+                        ++waited > 120 -> toast(app, "The download is too slow to start streaming — see ⬇ Downloads")
+                        else -> android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(this, 1000)
+                    }
+                }
+            })
+        }
+    }
+
     private fun startDownloadAndWatch(context: Context, url: String, label: String? = null) {
         Log.i("NovaTest", "LINK download & watch ${label ?: title(url)}")
         val name = label?.takeIf { it.isNotBlank() } ?: title(url).substringBeforeLast('.')

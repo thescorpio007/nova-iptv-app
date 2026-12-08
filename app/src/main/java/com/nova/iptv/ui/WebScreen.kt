@@ -1005,6 +1005,7 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
                 ),
                 0,
             )
+            4 -> LinkActions.downloadAndStream(context, v.url, name)
             0 -> LinkActions.play(context, v.url, name)
             1 -> LinkActions.downloadAndWatch(context, v.url, name)
             else -> {
@@ -1326,7 +1327,7 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
                 ) {
                     Text("[${v.quality}] " + v.title.ifBlank { bestName() }.ifBlank { "Video" }, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                     Text((v.info.ifBlank { v.kind }) + " · from " + (Uri.parse(v.page).host ?: ""), fontSize = 11.sp, color = Color(0xFFAAAAAA))
-                    listOf("▶  Play now", "⬇▶  Download & watch", "⬇  Download only", "📤  Send to a device…").forEachIndexed { i, label ->
+                    listOf("▶  Play now", "⬇▶  Download & watch", "⬇  Download only", "📤  Send to a device…", "⬇📺  Download here & stream to TV").forEachIndexed { i, label ->
                         FocusBox(onClick = { choose = null; listOpen = false; act(v, i) }, modifier = Modifier.fillMaxWidth()) {
                             Text(label, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp))
                         }
