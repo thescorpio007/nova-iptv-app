@@ -1443,6 +1443,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun runningDownloadOf(url: String): String? {
         val d = DownloadCenter.items.value.firstOrNull { it.url == url } ?: return null
         if (d.status != com.nova.iptv.data.DownloadStatus.DOWNLOADING && d.status != com.nova.iptv.data.DownloadStatus.QUEUED) return null
+        if (com.nova.iptv.download.FilmKeep.attached(d.id)) return null // the player's buffer is saving it (same connection)
         return DownloadCenter.watchNow(nova, d.title, d.url, d.path.substringAfterLast('.', "mp4"), d.kind, d.icon).id
     }
 
@@ -1454,7 +1455,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 saved(it, info.series), url, isLive = false,
                 subtitle = it.plot, downloadExt = it.extension, seriesKey = info.series.key,
                 downloadId = DownloadCenter.items.value.firstOrNull { d -> d.url == url &&
-                    (d.status == com.nova.iptv.data.DownloadStatus.DOWNLOADING || d.status == com.nova.iptv.data.DownloadStatus.QUEUED) }?.id,
+                    (d.status == com.nova.iptv.data.DownloadStatus.DOWNLOADING || d.status == com.nova.iptv.data.DownloadStatus.QUEUED) && !com.nova.iptv.download.FilmKeep.attached(d.id) }?.id,
             )
         }
     }
@@ -1942,7 +1943,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun downloadAndWatchMovie(m: Movie): PlayItem? {
         val base = movieItem(m) ?: return null
         checkStoragePermission()
-        // Plays like Play; the player turns its buffer into the download (see PlayerActivity.autoDownloadNow).
+        // Already downloading (running, queued or stepped aside): play from what is saved, nothing is thrown away.
+        playFromSaved(base)?.let { return it }
+        // Otherwise it plays like Play; the player turns its buffer into the download (see PlayerActivity.autoDownloadNow).
         return base.copy(downloadId = null, autoDownload = true)
     }
 
@@ -1951,7 +1954,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val acc = account(info.series.accountId) ?: return null
         checkStoragePermission()
         val url = api.episodeUrl(acc, e.id, e.extension)
-        return PlayItem(saved(e, info.series), url, isLive = false, subtitle = e.plot, downloadExt = e.extension, autoDownload = true)
+        val base = PlayItem(saved(e, info.series), url, isLive = false, subtitle = e.plot, downloadExt = e.extension, autoDownload = true)
+        return playFromSaved(base) ?: base
+    }
+
+    /** This film / episode is already in Downloads and not finished: play from its saved data (and let it continue). */
+    private fun playFromSaved(base: PlayItem): PlayItem? {
+        val d = DownloadCenter.items.value.firstOrNull {
+            it.url == base.url && it.status != com.nova.iptv.data.DownloadStatus.DONE && it.status != com.nova.iptv.data.DownloadStatus.FAILED
+        } ?: return null
+        if (com.nova.iptv.download.FilmKeep.attached(d.id)) return base.copy(downloadId = null, autoDownload = false)
+        if (d.status == com.nova.iptv.data.DownloadStatus.PAUSED) DownloadCenter.resume(nova, d.id)
+        return base.copy(url = hlsPlay(d.id, base.url), downloadId = d.id, autoDownload = false)
     }
 
     /**
@@ -1960,11 +1974,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun watchDownload(d: DownloadItem): PlayItem? {
         if (d.status == com.nova.iptv.data.DownloadStatus.DONE) return localPlayItem(d)
-        val saved = SavedItem("file", d.id, d.title, d.icon)
+        val saved = savedFor(d)
+        val ext = d.path.substringAfterLast('.', "mp4")
         // The player's own buffer is the download (Download & watch, player still open): same film, same connection.
-        if (com.nova.iptv.download.FilmKeep.attached(d.id)) return PlayItem(saved, d.url, isLive = false)
+        if (com.nova.iptv.download.FilmKeep.attached(d.id)) return PlayItem(saved, d.url, isLive = false, downloadExt = ext)
         if (DownloadCenter.get(d.id)?.status == com.nova.iptv.data.DownloadStatus.PAUSED) DownloadCenter.resume(nova, d.id)
-        return PlayItem(saved, hlsPlay(d.id, d.url), isLive = false, downloadId = d.id)
+        return PlayItem(saved, hlsPlay(d.id, d.url), isLive = false, downloadId = d.id, downloadExt = ext)
     }
 
     /** A streaming (.m3u8) download is watched through the list of its saved parts, not the original address. */
@@ -1994,10 +2009,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     /** Where this film / episode was stopped (0 = from the start). */
     fun resumePosition(s: SavedItem): Long = storage.getPosition(s.resumeKey)
 
+    /**
+     * The same film / episode is always saved under the same resume key, whatever button opened it
+     * (Play, Download & watch, Watch now, a finished download): your position is shared.
+     */
+    fun savedFor(d: DownloadItem): SavedItem {
+        if (d.kind == "recording") return SavedItem("file", d.id, d.title, d.icon)
+        val acc = DownloadCenter.accountOf(d.url)
+        val id = runCatching { java.net.URI(d.url).path.substringAfterLast('/').substringBeforeLast('.') }.getOrNull()
+        return when {
+            acc != null && !id.isNullOrBlank() && "/series/" in d.url -> SavedItem(ItemType.EPISODE, id, d.title, d.icon, accountId = acc.id)
+            acc != null && !id.isNullOrBlank() && "/movie/" in d.url -> SavedItem(ItemType.MOVIE, id, d.title, d.icon, accountId = acc.id)
+            d.url.startsWith("http", ignoreCase = true) -> SavedItem(ItemType.MOVIE, d.url, d.title, d.icon, accountId = "link")
+            else -> SavedItem("file", d.id, d.title, d.icon)
+        }
+    }
+
     fun localPlayItem(d: DownloadItem): PlayItem? {
         val f = File(d.path)
         if (!f.exists()) return null
-        return PlayItem(SavedItem("file", d.id, d.title, d.icon), Uri.fromFile(f).toString(), isLive = false)
+        return PlayItem(savedFor(d), Uri.fromFile(f).toString(), isLive = false)
     }
 
     fun downloadsFolder(): String = Folders.keepDir(nova, "").absolutePath

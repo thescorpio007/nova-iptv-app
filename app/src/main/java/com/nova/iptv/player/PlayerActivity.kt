@@ -1886,7 +1886,11 @@ class PlayerActivity : ComponentActivity() {
                 Log.i("NovaTest", "WATCHNOW ${item.title}: saved part not readable yet → playing from the server")
                 containerRetries = 0
                 showStatus("Playing from the server while the download waits…")
-                val net = item.copy(downloadId = null)
+                // The server's data that the player saves meanwhile is joined into the same download (nothing is lost).
+                val net = item.copy(
+                    downloadId = null, autoDownload = true,
+                    downloadExt = item.downloadExt ?: DownloadCenter.get(item.downloadId!!)?.path?.substringAfterLast('.', "mp4"),
+                )
                 val q = PlaybackQueue.items.toMutableList()
                 if (PlaybackQueue.index in q.indices) { q[PlaybackQueue.index] = net; PlaybackQueue.items = q }
                 startPlayback(PlaybackQueue.index, quiet = true, keepTweaks = true)
@@ -3325,8 +3329,6 @@ class PlayerActivity : ComponentActivity() {
     private fun autoDownloadNow(item: PlayItem) {
         val ext = item.downloadExt ?: return
         if (DownloadCenter.isDownloaded(item.url)) return
-        // Already in the list (started earlier): it carries on by itself, nothing is deleted or restarted.
-        if (!FilmKeep.owns(readAhead) && DownloadCenter.items.value.any { it.url == item.url && it.status != com.nova.iptv.data.DownloadStatus.FAILED }) return
         if (FilmKeep.adopt(this, readAhead, item.title, item.url, ext, item.saved.type, item.saved.icon)) {
             Log.i("NovaTest", "DOWNLOAD&WATCH ${item.title}: buffer adopted, 1 connection")
             return

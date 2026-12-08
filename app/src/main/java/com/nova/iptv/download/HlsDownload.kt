@@ -132,6 +132,7 @@ class HlsDownload(
         file.parentFile?.mkdirs()
         DownloadCenter.update(id) { it.copy(status = DownloadStatus.DOWNLOADING, error = null) }
         var attempt = 0
+        var longRetries = 0
         while (true) {
             if (!running()) return
             try {
@@ -208,9 +209,21 @@ class HlsDownload(
                 if (!running()) return
                 val message = e.message ?: "Download failed"
                 // Problems that a retry can't solve.
-                if (message.startsWith("This ") || ++attempt >= 8) {
+                if (message.startsWith("This ")) {
                     DownloadCenter.update(id) { it.copy(status = DownloadStatus.FAILED, error = message, doneBytes = file.length()) }
                     return
+                }
+                if (++attempt >= 8) {
+                    // The server keeps failing: wait a minute and continue from the last saved part (up to ~30 times).
+                    longRetries++
+                    if (longRetries > 30) {
+                        DownloadCenter.update(id) { it.copy(status = DownloadStatus.FAILED, error = message, doneBytes = file.length()) }
+                        return
+                    }
+                    DownloadCenter.update(id) { it.copy(error = "Server not answering — trying again in 1 min (try $longRetries)", doneBytes = file.length()) }
+                    for (sec in 1..60) { if (!running()) return; try { Thread.sleep(1000) } catch (ie: InterruptedException) { return } }
+                    attempt = 0
+                    continue
                 }
                 DownloadCenter.update(id) { it.copy(error = "Retrying… ($message)", doneBytes = file.length()) }
                 try { Thread.sleep(minOf(2000L * attempt, 15_000L)) } catch (ie: InterruptedException) { return }

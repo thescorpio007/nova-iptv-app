@@ -49,7 +49,7 @@ fun DownloadsScreen(vm: MainViewModel, onPlay: PlayFn) {
         item {
             Text(
                 "Saved in: ${vm.downloadsFolder()}\n" +
-                    "Each IPTV server downloads one film at a time (one connection of your account); other links download up to 4 at once. " +
+                    "Each IPTV server downloads one film at a time (one connection of your account). If your account allows only one connection, the download steps aside while you watch something from that server and continues by itself afterwards. Other links download up to 4 at once. " +
                     "Recordings are made from the ● Rec button (or a long press on OK) while you watch a channel; they continue in the background.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 13.sp,
@@ -99,7 +99,7 @@ fun DownloadsScreen(vm: MainViewModel, onPlay: PlayFn) {
         }
         val split = items.filter { it.kind != "recording" }.partition { com.nova.iptv.download.DownloadCenter.isServer(it.url) }
         listOf(
-            "🖥  YOUR IPTV SERVERS · 1 at a time per server (never blocks your watching)" to split.first,
+            "🖥  YOUR IPTV SERVERS · 1 at a time per server (steps aside while you watch, then continues)" to split.first,
             "🔗  OTHER LINKS · up to ${com.nova.iptv.download.DownloadCenter.LINK_SLOTS} at the same time" to split.second,
         ).forEach { (title, list) ->
         if (list.isNotEmpty()) item(key = title) {

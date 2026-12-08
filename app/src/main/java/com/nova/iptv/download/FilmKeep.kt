@@ -50,11 +50,23 @@ object FilmKeep {
     fun adopt(c: Context, buf: ReadAheadBuffer?, title: String, url: String, ext: String, kind: String, icon: String?): Boolean {
         if (buf == null || buf.url != url) return false
         jobs.values.firstOrNull { it.buf === buf }?.let { return true }
-        // Already downloaded or in the list: the existing one stays.
-        DownloadCenter.items.value.firstOrNull { it.url == url && it.status != DownloadStatus.FAILED }?.let { existing ->
-            if (existing.status == DownloadStatus.DONE) return true
-            DownloadCenter.remove(existing.id, deleteFile = true)
-            runCatching { Sidecar.file(existing.path, "pieces").delete() }
+        // Already downloaded: nothing to do. Partly downloaded: it is JOINED (what it has stays, nothing is deleted).
+        val existing = DownloadCenter.items.value.firstOrNull { it.url == url && it.status != DownloadStatus.FAILED }
+        if (existing?.status == DownloadStatus.DONE) return true
+        if (existing != null) {
+            // Its own downloader steps aside first (2 s), then the player's connection keeps saving into the same file.
+            DownloadCenter.update(existing.id) { it.copy(status = DownloadStatus.PAUSED, speed = 0, note = "📼 Joining your watching…") }
+            jobs[existing.id] = Job(existing.id, buf)
+            buf.keepAll = true
+            Log.i("NovaTest", "FILMKEEP join ${existing.title}: its download continues from your watching (${buf.storedBytes() / 1048576} MB in the buffer)")
+            val app = c.applicationContext
+            main.postDelayed({
+                if (jobs.containsKey(existing.id) && DownloadCenter.get(existing.id) != null) {
+                    DownloadCenter.update(existing.id) { it.copy(status = DownloadStatus.DOWNLOADING, note = NOTE, connections = 1) }
+                    tick(app, existing.id)
+                }
+            }, 2500)
+            return true
         }
         val total = buf.totalBytes
         val dirKind = if (kind == ItemType.MOVIE) com.nova.iptv.data.Locations.Kind.MOVIES else com.nova.iptv.data.Locations.Kind.SERIES
@@ -145,7 +157,8 @@ object FilmKeep {
             return
         }
         DownloadCenter.update(d.id) { it.copy(note = "📼 Saving the watched part into the file…", speed = 0) }
-        val map = PieceMap(total, Sidecar.file(d.path, "pieces"))
+        // A download that already had pieces keeps them: the buffer's pieces are added to the same map.
+        val map = PieceMap.of(d)?.takeIf { it.total == total } ?: PieceMap(total, Sidecar.file(d.path, "pieces"))
         var placed = 0L
         runCatching {
             RandomAccessFile(File(d.path), "rw").use { out ->
