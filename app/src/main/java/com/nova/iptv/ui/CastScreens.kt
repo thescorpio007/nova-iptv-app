@@ -338,7 +338,7 @@ private fun RemotePanel(
     LaunchedEffect(failed) {
         if (failed != null && plainLink && !autoFallback) {
             autoFallback = true
-            android.widget.Toast.makeText(context, "The TV could not open the link — downloading here and streaming it instead", Toast.LENGTH_LONG).show()
+            android.widget.Toast.makeText(context, "The TV could not open the link — downloading here and streaming it instead", android.widget.Toast.LENGTH_LONG).show()
             com.nova.iptv.ui.LinkActions.downloadAndStream(context, item.url, item.title)
             onClose()
         }
