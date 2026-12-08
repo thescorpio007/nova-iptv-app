@@ -1858,15 +1858,19 @@ class PlayerActivity : ComponentActivity() {
         // "Stream not recognised": usually the first data arrived broken or empty (server hiccup), not this device.
         // Retry quietly; only after that is it reported as a file the player can't read.
         if (code == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED || code == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED) {
-            if (containerRetries < 3) {
+            // A film still filling its first piece (Download & watch): keep trying quietly for about 40 s.
+            val fillingDl = !item.isLive && item.downloadId?.let { DownloadCenter.get(it)?.status }
+                .let { it == com.nova.iptv.data.DownloadStatus.DOWNLOADING || it == com.nova.iptv.data.DownloadStatus.QUEUED }
+            if (containerRetries < (if (fillingDl) 20 else 3)) {
                 containerRetries++
+                if (fillingDl) showStatus("Preparing the beginning of the film…")
                 Log.i("NovaTest", "UNRECOGNISED ${item.title}: retry $containerRetries ($lastErrorName)")
                 session?.action("stream not recognised → retry $containerRetries")
                 val pos = if (item.isLive) 0L else (player?.currentPosition ?: 0L).coerceAtLeast(0L)
                 handler.postDelayed({
                     if (current !== item) return@postDelayed
                     if (item.isLive) startPlayback(PlaybackQueue.index, quiet = true, keepTweaks = true) else restartAt(item, pos)
-                }, 1200L * containerRetries)
+                }, if (fillingDl) 2000L else 1200L * containerRetries)
                 return
             }
             session?.fail(if (item.isLive) "FAIL" else "FILE", "stream / file not readable by Nova [$lastErrorName]")

@@ -67,6 +67,8 @@ object DownloadCenter {
             storage.downloads = _items.value
         }
         if (deleteFile) runCatching { File(item.path).delete() }
+        // The progress records go with the film (otherwise a new download of it would believe pieces are saved that are not).
+        if (deleteFile) runCatching { Sidecar.clear(item.path); com.nova.iptv.download.PieceMap.forget(id) }
         if (deleteFile && item.kind == "recording") runCatching {
             HlsDownload.indexFile(item.path).delete()
             var n = 2
@@ -137,6 +139,7 @@ object DownloadCenter {
                 )
                 val name = if (autoNumber) uniqueTitle(dir, title) else title
                 val file = Folders.uniqueFile(dir, name, ext.ifBlank { "mp4" })
+                if (!file.exists()) runCatching { Sidecar.clear(file.absolutePath) } // a new file starts with clean progress records
                 DownloadItem(
                     id = UUID.randomUUID().toString(), title = name, kind = kind, url = url,
                     path = file.absolutePath, icon = icon, createdAt = System.currentTimeMillis(),
@@ -189,6 +192,7 @@ object DownloadCenter {
                 )
         val name = if (autoNumber) uniqueTitle(dir, title) else title
         val file = Folders.uniqueFile(dir, name, ext.ifBlank { "mp4" })
+        if (!file.exists()) runCatching { Sidecar.clear(file.absolutePath) } // a new file starts with clean progress records
         val item = DownloadItem(
             id = UUID.randomUUID().toString(),
             title = name,

@@ -24,6 +24,12 @@ object Sidecar {
         return f
     }
 
+    /** Forgets the progress records of a video (pieces / parts / index): a film downloaded again must start clean. */
+    fun clear(videoPath: String) {
+        for (ext in listOf("pieces", "parts", "index")) runCatching { file(videoPath, ext).delete() }
+        runCatching { File("$videoPath.pieces").delete(); File("$videoPath.parts").delete(); File("$videoPath.index").delete() }
+    }
+
     private fun writable(f: File) = runCatching { RandomAccessFile(f, "rw").close(); true }.getOrDefault(false)
 
     /**
