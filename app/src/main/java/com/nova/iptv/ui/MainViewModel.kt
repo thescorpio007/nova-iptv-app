@@ -1954,12 +1954,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return PlayItem(saved(e, info.series), url, isLive = false, subtitle = e.plot, downloadExt = e.extension, autoDownload = true)
     }
 
-    /** A download that is still running: watched from its original address (the download is not touched). */
+    /**
+     * A download that is still running: "Watch now" plays from what is already saved in its file (start at once,
+     * at your last position). The download keeps going on its own connection; nothing saved is thrown away.
+     */
     fun watchDownload(d: DownloadItem): PlayItem? {
         if (d.status == com.nova.iptv.data.DownloadStatus.DONE) return localPlayItem(d)
-        // Plays the original address like "Play"; the download carries on in the background by itself.
-        return PlayItem(SavedItem("file", d.id, d.title, d.icon), d.url, isLive = false)
+        val saved = SavedItem("file", d.id, d.title, d.icon)
+        // The player's own buffer is the download (Download & watch, player still open): same film, same connection.
+        if (com.nova.iptv.download.FilmKeep.attached(d.id)) return PlayItem(saved, d.url, isLive = false)
+        if (DownloadCenter.get(d.id)?.status == com.nova.iptv.data.DownloadStatus.PAUSED) DownloadCenter.resume(nova, d.id)
+        return PlayItem(saved, hlsPlay(d.id, d.url), isLive = false, downloadId = d.id)
     }
+
+    /** A streaming (.m3u8) download is watched through the list of its saved parts, not the original address. */
+    private fun hlsPlay(id: String, url: String) =
+        if (com.nova.iptv.download.HlsDownload.isHls(url)) com.nova.iptv.download.HlsDownload.playUrl(id) else url
 
     fun setReadAheadMb(v: Int) { storage.readAheadMb = v; settings.value = readSettings() }
 

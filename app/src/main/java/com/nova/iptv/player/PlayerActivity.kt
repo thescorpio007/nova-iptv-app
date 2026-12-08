@@ -1880,6 +1880,18 @@ class PlayerActivity : ComponentActivity() {
                 }, if (fillingDl) 2000L else 1200L * containerRetries)
                 return
             }
+            // "Watch now" on a download that is not readable yet: play from the server meanwhile (the download steps aside
+            // on a 1-connection server and carries on when you leave).
+            if (fillingDl && item.downloadId != null && item.url.startsWith("http", ignoreCase = true) && !item.isHls) {
+                Log.i("NovaTest", "WATCHNOW ${item.title}: saved part not readable yet → playing from the server")
+                containerRetries = 0
+                showStatus("Playing from the server while the download waits…")
+                val net = item.copy(downloadId = null)
+                val q = PlaybackQueue.items.toMutableList()
+                if (PlaybackQueue.index in q.indices) { q[PlaybackQueue.index] = net; PlaybackQueue.items = q }
+                startPlayback(PlaybackQueue.index, quiet = true, keepTweaks = true)
+                return
+            }
             session?.fail(if (item.isLive) "FAIL" else "FILE", "stream / file not readable by Nova [$lastErrorName]")
             if (item.isLive) { channelFailed("stream not recognised"); return }
             // ✔ A saved film Nova can't read: check it against the provider and repair it, then try again.
