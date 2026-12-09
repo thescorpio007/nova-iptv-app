@@ -274,6 +274,7 @@ object Cast {
         o.optJSONObject("headers")?.let { h ->
             val host = runCatching { Uri.parse(url).host }.getOrNull()
             if (host != null && h.length() > 0) (app as NovaApp).storage.let { st -> st.setLinkHeaders(host, st.linkHeaders(host) + h.keys().asSequence().associateWith { h.optString(it) }) }
+            if (h.length() > 0) LinkGrab.set(h.keys().asSequence().associateWith { h.optString(it) })
         }
         dlUrl = url
         Log.i(TAG, "$action from $from: $title")
@@ -295,6 +296,7 @@ object Cast {
         o.optJSONObject("headers")?.let { h ->
             val host = runCatching { Uri.parse(url).host }.getOrNull()
             if (host != null && h.length() > 0) st.setLinkHeaders(host, st.linkHeaders(host) + h.keys().asSequence().associateWith { h.optString(it) })
+            if (h.length() > 0) LinkGrab.set(h.keys().asSequence().associateWith { h.optString(it) })
         }
         val pos = o.optLong("pos")
         if (!live) st.setPosition(saved.resumeKey, if (pos > 10_000) pos else 0)

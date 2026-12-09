@@ -42,6 +42,7 @@ class OpenWithActivity : ComponentActivity() {
         if (found.isEmpty()) return
         val st = (application as NovaApp).storage
         st.setLinkHeaders(host, st.linkHeaders(host) + found)
+        com.nova.iptv.data.LinkGrab.set(found)
         Log.i("NovaTest", "LINK headers received for $host: ${found.keys.joinToString()}")
     }
 

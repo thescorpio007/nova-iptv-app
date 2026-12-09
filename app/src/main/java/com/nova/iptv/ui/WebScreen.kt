@@ -616,8 +616,18 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
         webView.stopLoading()
         webView.loadUrl(target)
     }
-    /** ← : the previous page you saw; at a tab's first page: back to the tab it came from, or "No earlier page". */
+    var lastBackAt by remember { mutableStateOf(0L) }
+    /** ← / Back: with "Press Back twice" on, the first press only asks, the second (within 2 s) goes to the previous page. */
     fun goBackClean() {
+        val toPrevious = (!showPage && WebState.pageUrl.isNotBlank()) || histCanBack()
+        if (toPrevious && WebStore.flag("backTwice")) {
+            val now = System.currentTimeMillis()
+            if (now - lastBackAt < 2000) { lastBackAt = 0L; goBackNow() }
+            else { lastBackAt = now; Toast.makeText(context, "Press Back again to go to the previous page", Toast.LENGTH_SHORT).show() }
+        } else goBackNow()
+    }
+    /** The previous page you saw; at a tab's first page: back to the tab it came from, or "No earlier page". */
+    fun goBackNow() {
         when {
             !showPage && WebState.pageUrl.isNotBlank() -> showPage = true
             histCanBack() -> histGo(-1)
@@ -915,6 +925,11 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
 
     BackHandler(enabled = fullView != null) { fullCallback?.onCustomViewHidden(); fullView = null }
     BackHandler(enabled = fullView == null && (listOpen || settingsOpen)) { listOpen = false; settingsOpen = false }
+    // While the Grabbed videos list is open the remote's focus stays on it (the page behind can't be clicked with OK).
+    androidx.compose.runtime.DisposableEffect(listOpen, webView) {
+        if (listOpen) { webView.clearFocus(); webView.isFocusable = false; webView.isFocusableInTouchMode = false }
+        onDispose { webView.isFocusable = true; webView.isFocusableInTouchMode = true }
+    }
     val canBackClean = remember(histVersion, webView, showPage) { histCanBack() || (!showPage && WebState.pageUrl.isNotBlank()) }
     BackHandler(enabled = fullView == null && !listOpen && !settingsOpen && canBackClean) { goBackClean() }
     // A tab opened from another one: Back at its first page closes it and returns to the tab it came from.
@@ -995,6 +1010,7 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
         )
         CookieManager.getInstance().getCookie(v.url)?.let { headers["Cookie"] = it }
         app.storage.setLinkHeaders(host, app.storage.linkHeaders(host) + headers.filterValues { it.isNotBlank() })
+        com.nova.iptv.data.LinkGrab.set(headers)
         val name = v.title.ifBlank { bestName() }.ifBlank { pageUri.host ?: "Video" }.let { if (v.height > 0) "$it (${v.height}p)" else it }
         when (what) {
             3 -> com.nova.iptv.data.Cast.open(
@@ -1192,7 +1208,7 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
                             if (navProblem == null) { kotlinx.coroutines.delay(20_000); if (navCover == target && navProblem == null) navProblem = "The page didn't answer in 20 s." }
                         }
                         Column(
-                            Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(24.dp),
+                            Modifier.fillMaxSize().blockTaps().background(MaterialTheme.colorScheme.background).padding(24.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
@@ -1258,7 +1274,7 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
                 }
             }
             Column(
-                Modifier.align(Alignment.BottomCenter).fillMaxWidth().widthIn(max = 720.dp)
+                Modifier.align(Alignment.BottomCenter).blockTaps().fillMaxWidth().widthIn(max = 720.dp)
                     .background(Color(0xF815191F), RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
                     .border(2.dp, Color(0xFF2EE66B), RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
                     .padding(12.dp),
@@ -1372,7 +1388,7 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
         // ---- ▶ Smart play panel (checking / blocked) and question (10 s → open the clean player)
         smart?.let { c ->
             if (!smartReady) Column(
-                Modifier.align(Alignment.BottomCenter).padding(12.dp).fillMaxWidth().widthIn(max = 560.dp)
+                Modifier.align(Alignment.BottomCenter).blockTaps().padding(12.dp).fillMaxWidth().widthIn(max = 560.dp)
                     .background(Color(0xF21D2229), RoundedCornerShape(14.dp))
                     .border(1.dp, if (c.blocked) Color(0x99FF8A80) else Color(0x662EE66B), RoundedCornerShape(14.dp)).padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(3.dp),
@@ -1762,6 +1778,13 @@ private fun FilterListsContent() {
     }
 }
 
+/** A panel over the page: a tap on it never reaches the page behind. */
+private fun Modifier.blockTaps(): Modifier = this.pointerInput(Unit) {
+    awaitPointerEventScope {
+        while (true) awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Main).changes.forEach { it.consume() }
+    }
+}
+
 @Composable
 private fun SwitchRow(label: String, key: String, flags: Map<String, Boolean>) {
     val on = flags[key] ?: WebStore.FLAG_DEFAULTS[key] ?: false
@@ -1905,6 +1928,7 @@ fun WebSettingsContent(page: String? = null, onPick: (() -> Unit)? = null) {
         SwitchRow("Look like a normal browser (sites that refuse “app browsers”)", "normalBrowser", flags)
         SwitchRow("Desktop site", "desktop", flags)
         SwitchRow("Dark pages", "dark", flags)
+        SwitchRow("Press Back (or ←) twice to go to the previous page — avoids accidents", "backTwice", flags)
         Text("Start page", fontWeight = FontWeight.Medium, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf("bookmarks" to "Bookmarks", "last" to "Last page", "search" to "Search").forEach { (k, l) -> Chip(l, start == k, { WebStore.setStartPage(k) }) }
