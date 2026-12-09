@@ -616,6 +616,15 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
         webView.stopLoading()
         webView.loadUrl(target)
     }
+    /** The previous page you saw; at a tab's first page: back to the tab it came from, or "No earlier page". */
+    fun goBackNow() {
+        when {
+            !showPage && WebState.pageUrl.isNotBlank() -> showPage = true
+            histCanBack() -> histGo(-1)
+            WebState.opener[webView]?.let { it in WebState.tabs } == true -> closeTab(webView)
+            else -> Toast.makeText(context, "No earlier page in this tab", Toast.LENGTH_SHORT).show()
+        }
+    }
     var lastBackAt by remember { mutableStateOf(0L) }
     /** ← / Back: with "Press Back twice" on, the first press only asks, the second (within 2 s) goes to the previous page. */
     fun goBackClean() {
@@ -625,15 +634,6 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
             if (now - lastBackAt < 2000) { lastBackAt = 0L; goBackNow() }
             else { lastBackAt = now; Toast.makeText(context, "Press Back again to go to the previous page", Toast.LENGTH_SHORT).show() }
         } else goBackNow()
-    }
-    /** The previous page you saw; at a tab's first page: back to the tab it came from, or "No earlier page". */
-    fun goBackNow() {
-        when {
-            !showPage && WebState.pageUrl.isNotBlank() -> showPage = true
-            histCanBack() -> histGo(-1)
-            WebState.opener[webView]?.let { it in WebState.tabs } == true -> closeTab(webView)
-            else -> Toast.makeText(context, "No earlier page in this tab", Toast.LENGTH_SHORT).show()
-        }
     }
     fun reloadClean() {
         val cur = WebState.histOf(webView).let { it.list.getOrNull(it.idx) }
