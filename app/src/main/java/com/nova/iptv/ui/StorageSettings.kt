@@ -91,9 +91,29 @@ fun StorageSettings(vm: MainViewModel) {
         runCatching { androidx.core.content.ContextCompat.registerReceiver(context, r, f, androidx.core.content.ContextCompat.RECEIVER_EXPORTED) }
         onDispose { runCatching { context.unregisterReceiver(r) } }
     }
-    val drives = remember(version) { Locations.drives() }
-    val locs = remember(version) { Locations.all() }
-    val access = remember(version) { Locations.hasAllFilesAccess() }
+    // Reading drives, free space and mount types touches the disks: done off the main thread (a slow USB drive froze this screen).
+    val snapState = androidx.compose.runtime.produceState<StorageSnap?>(null, version) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val drives = Locations.drives()
+            val usb = Locations.usbInOrder()
+            val shown = drives.filter { !it.removable } + usb
+            StorageSnap(
+                drives, Locations.all(), Locations.hasAllFilesAccess(), usb,
+                shown.associate { it.id to Locations.fileSystem(it) },
+                shown.filter { it.removable }.associate { it.id to Locations.statusOf(it) },
+                (drives + usb).associate { it.id to (it.free() to it.total()) },
+                Kind.values().associateWith { k -> runCatching { Locations.resolve(k) }.getOrNull() },
+            )
+        }
+    }
+    val snap = snapState.value
+    if (snap == null) {
+        SettingsCard("Storage") { Hint("Reading drives…") }
+        return
+    }
+    val drives = snap.drives
+    val locs = snap.locs
+    val access = snap.access
     var showSeparate by remember { mutableStateOf(false) }
     var browsing by remember { mutableStateOf<Kind?>(null) }
     var renaming by remember { mutableStateOf<Locations.Drive?>(null) }
@@ -112,7 +132,7 @@ fun StorageSettings(vm: MainViewModel) {
                 "so they keep working on any Android box and with any USB stick. If a drive is missing or full, " +
                 "the next drive in your order is used, then internal storage."
         )
-        LocationRow(Kind.MAIN, locs.getValue(Kind.MAIN), drives, access, onChange = { apply(Kind.MAIN, it) }, onBrowse = { browsing = Kind.MAIN }, version = version)
+        LocationRow(Kind.MAIN, locs.getValue(Kind.MAIN), drives, access, onChange = { apply(Kind.MAIN, it) }, onBrowse = { browsing = Kind.MAIN }, resolved = snap.resolved[Kind.MAIN], space = snap.space)
 
         FocusBox(onClick = { showSeparate = !showSeparate }, modifier = Modifier.fillMaxWidth(), selected = showSeparate) { focused ->
             Text(
@@ -123,7 +143,7 @@ fun StorageSettings(vm: MainViewModel) {
         }
         if (showSeparate) {
             listOf(Kind.MOVIES, Kind.SERIES, Kind.RECORDINGS, Kind.BACKUPS, Kind.BUFFERS).forEach { k ->
-                LocationRow(k, locs.getValue(k), drives, access, onChange = { apply(k, it) }, onBrowse = { browsing = k }, version = version)
+                LocationRow(k, locs.getValue(k), drives, access, onChange = { apply(k, it) }, onBrowse = { browsing = k }, resolved = snap.resolved[k], space = snap.space)
             }
         }
         progress?.let { Text(it, color = MaterialTheme.colorScheme.primary, fontSize = 13.sp) }
@@ -139,9 +159,9 @@ fun StorageSettings(vm: MainViewModel) {
 
     SettingsCard("Drives") {
         Hint("Give drives your own names. With several USB / SD drives, the order decides which one “Any USB / SD drive” uses first.")
-        val usb = remember(version) { Locations.usbInOrder() }
+        val usb = snap.usb
         (drives.filter { !it.removable } + usb).forEach { d ->
-            val fs = remember(d.id, version) { Locations.fileSystem(d) }
+            val fs = snap.fs[d.id]
             Column(
                 Modifier.fillMaxWidth()
                     .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(10.dp))
@@ -151,13 +171,13 @@ fun StorageSettings(vm: MainViewModel) {
                 Text(
                     listOfNotNull(
                         if (Locations.nameOf(d) != d.systemName) d.systemName else null,
-                        "${gb(d.free())} free of ${gb(d.total())}",
+                        "${gb(snap.space[d.id]?.first ?: -1)} free of ${gb(snap.space[d.id]?.second ?: -1)}",
                         fs?.let { if (it == "vfat") "FAT32" else it.uppercase() },
                     ).joinToString("  ·  "),
                     fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 if (d.removable) {
-                    val st = remember(d.id, version) { Locations.statusOf(d) }
+                    val st = snap.status[d.id].orEmpty()
                     Text(st.substringAfter(Locations.nameOf(d) + " · ", st), fontSize = 12.sp,
                         color = if (st.contains("✕")) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -242,6 +262,18 @@ private fun Pills(options: List<Pair<String, String>>, selected: String, onSelec
     }
 }
 
+/** Everything this screen shows about drives, read in the background. */
+private class StorageSnap(
+    val drives: List<Locations.Drive>,
+    val locs: Map<Kind, Location>,
+    val access: Boolean,
+    val usb: List<Locations.Drive>,
+    val fs: Map<String, String?>,
+    val status: Map<String, String>,
+    val space: Map<String, Pair<Long, Long>>,
+    val resolved: Map<Kind, Locations.Resolved?>,
+)
+
 /** One kind of file: which drive, which folder, where it really goes now. */
 @Composable
 private fun LocationRow(
@@ -251,9 +283,9 @@ private fun LocationRow(
     access: Boolean,
     onChange: (Location) -> Unit,
     onBrowse: () -> Unit,
-    version: Int,
+    resolved: Locations.Resolved?,
+    space: Map<String, Pair<Long, Long>>,
 ) {
-    val resolved = remember(kind, loc, version) { runCatching { Locations.resolve(kind) }.getOrNull() }
     Column(
         Modifier.fillMaxWidth()
             .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(10.dp))
@@ -296,7 +328,7 @@ private fun LocationRow(
         }
         resolved?.let { r ->
             Text(
-                "→ " + r.dir.absolutePath + (r.drive?.let { "  ·  ${gb(it.free())} free" } ?: ""),
+                "→ " + r.dir.absolutePath + (r.drive?.let { "  ·  ${gb(space[it.id]?.first ?: -1)} free" } ?: ""),
                 fontSize = 12.sp, color = MaterialTheme.colorScheme.primary,
             )
             r.note?.let { Text("⚠ $it", fontSize = 12.sp, color = MaterialTheme.colorScheme.error) }

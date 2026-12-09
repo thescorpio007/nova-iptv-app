@@ -998,7 +998,7 @@ def catwatch_damaged():
 def set_live_engine(on, file_sec=1800):
     """Switches the Live engine (📼 new / classic) with Nova stopped first (like a power cut)."""
     adb(f"shell am force-stop {PKG}")
-    adb(f"shell am start -n {PKG}/.ui.MainActivity --ez nova_live_engine {'true' if on else 'false'} --ei nova_live_file_sec {file_sec}")
+    adb(f"shell am start -n {PKG}/.ui.MainActivity --ez nova_live_engine {'true' if on else 'false'} --ez nova_catwatch true --ei nova_live_file_sec {file_sec}")
     time.sleep(8)
 
 

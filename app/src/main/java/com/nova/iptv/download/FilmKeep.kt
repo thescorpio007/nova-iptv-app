@@ -70,7 +70,9 @@ object FilmKeep {
         }
         val total = buf.totalBytes
         val dirKind = if (kind == ItemType.MOVIE) com.nova.iptv.data.Locations.Kind.MOVIES else com.nova.iptv.data.Locations.Kind.SERIES
-        val dir = com.nova.iptv.data.Locations.dirFor(dirKind, "")
+        // Same folder rule as a normal download (Settings → Storage → File organisation): "A folder per film" is honoured.
+        val sub = if (kind == ItemType.MOVIE) com.nova.iptv.data.Locations.subFolderFor(com.nova.iptv.data.Locations.Kind.MOVIES, title = title) else ""
+        val dir = com.nova.iptv.data.Locations.dirFor(dirKind, sub)
         dir.mkdirs()
         val free = runCatching { android.os.StatFs(dir.absolutePath).availableBytes }.getOrDefault(Long.MAX_VALUE)
         if (total > 0 && free < total - buf.storedBytes() + 300L * 1024 * 1024) {
