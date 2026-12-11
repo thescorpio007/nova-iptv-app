@@ -2833,7 +2833,13 @@ class PlayerActivity : ComponentActivity() {
                 val h = LiveRec.hours(this)
                 session?.action("● Recording started" + (if (seed != null) " from the second on screen" else "") + " (background, $h h)")
                 val until = if (sched != null) "until ${LiveRec.hhmm(sched.end)}" else "for $h h"
-                Toast.makeText(this, "● Recording ${item.title} $until" + (if (seed != null) " — from the second you were watching" else ""), Toast.LENGTH_LONG).show()
+                // How much of the saved video went into the recording (so you can see the pause was not lost).
+                val copied = seed?.takeIf { it.exists() }?.let { f ->
+                    val sec = if (mediaBps > 0) (f.length() / mediaBps).toLong() else 0L
+                    if (sec > 0) "%d min %02d s".format(sec / 60, sec % 60) else "${f.length() / 1048576} MB"
+                }
+                Toast.makeText(this, "● Recording ${item.title} $until" + (if (copied != null) " — copied $copied already buffered, continuing 2 s before your pause" else ""), Toast.LENGTH_LONG).show()
+                if (copied != null) Log.i("NovaTest", "LIVEREC seed copied $copied")
                 Log.i("NovaTest", "LIVEREC watching ${item.title} from the recording (${d.id.take(8)})" + (if (seed != null) " · seeded" else ""))
                 // With the saved video in it: continue 2 s before where you clicked Record. Without: its newest part.
                 recStartAt = if (seed != null) (clickMs - (if (engineOn) (LiveBuffer.seedSkippedSec * 1000).toLong() else 0L) - backMs).coerceAtLeast(0L) else PlayItem.START_NEWEST
