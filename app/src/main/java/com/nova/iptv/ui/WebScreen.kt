@@ -147,6 +147,7 @@ private object Grabbed {
 private object WebState {
     @Volatile var pageUrl: String = ""
     @Volatile var pageSite: String = ""
+    @Volatile var onMedia: ((String, String) -> Unit)? = null
     var webView: WebView? = null
     /** The "hide this box" script is added at the start of every frame (newer web engines). */
     @Volatile var frameScript = false
@@ -285,6 +286,7 @@ private fun newWebView(context: android.content.Context): WebView = WebView(cont
         if (androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) {
             androidx.webkit.WebViewCompat.addDocumentStartJavaScript(this, AdBlock.FRAME_JS, setOf("*"))
             androidx.webkit.WebViewCompat.addDocumentStartJavaScript(this, RETRY_JS, setOf("*"))
+            androidx.webkit.WebViewCompat.addDocumentStartJavaScript(this, MEDIA_JS, setOf("*"))
             WebState.frameScript = true
         }
     }
@@ -308,9 +310,23 @@ private object FilterBridge {
         WebState.tapName = name.orEmpty(); WebState.tapGroup = group.orEmpty().split('|').filter { it.isNotBlank() }; WebState.tapAt = System.currentTimeMillis()
     }
     @android.webkit.JavascriptInterface fun noReaction(text: String?) { if (!text.isNullOrBlank()) WebState.noReaction.value = text }
+    /** A frame's player (inside any iframe) reported a media address: <video> source, or a fetch / XHR that looks like video. */
+    @android.webkit.JavascriptInterface fun media(u: String?, frame: String?) { if (!u.isNullOrBlank()) WebState.onMedia?.invoke(u, frame.orEmpty()) }
 }
 
+/**
+ * Runs in every frame: reports what the page's players really load, whatever the address looks like
+ * (a <video> / <source> address, a fetch / XHR to a video list or file). Nova then checks the answer itself.
+ */
+private const val MEDIA_JS = "(function(){try{if(window.__novaMedia)return;window.__novaMedia=1;var N=window.NovaFilters;if(!N||!N.media)return;var sent={};" +
+    "function rep(u){try{if(!u||u.indexOf('blob:')==0||u.indexOf('data:')==0)return;u=new URL(u,location.href).href;if(sent[u]||sent.__n>60)return;sent[u]=1;sent.__n=(sent.__n||0)+1;N.media(u,location.href);}catch(e){}}" +
+    "function scan(){try{document.querySelectorAll('video,audio,video source').forEach(function(v){rep(v.currentSrc||v.src);});}catch(e){}}setInterval(scan,1500);" +
+    "var of=window.fetch;if(of)window.fetch=function(){try{var a=arguments[0];var u=typeof a==='string'?a:(a&&a.url);if(u&&/\\.(m3u8|mp4|mpd|webm|mkv)(\\?|\\/|,|$)/i.test(u))rep(u);}catch(e){}return of.apply(this,arguments);};" +
+    "var ox=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(m,u){try{if(u&&/\\.(m3u8|mp4|mpd|webm|mkv)(\\?|\\/|,|$)/i.test(String(u)))rep(String(u));}catch(e){}return ox.apply(this,arguments);};" +
+    "}catch(e){}})();"
+
 private val VIDEO_EXT = Regex("""\.(m3u8|mp4|mpd|webm|mkv|m4v|mov)$""", RegexOption.IGNORE_CASE)
+private val NOT_VIDEO_EXT = Regex("""\.(js|css|png|jpe?g|gif|webp|svg|ico|woff2?|ttf|json|html?|map|ts|m4s|aac|mp3|vtt|srt)$""", RegexOption.IGNORE_CASE)
 private val DRM_HINT = Regex("""widevine|playready|fairplay|/license""", RegexOption.IGNORE_CASE)
 private val RESOLUTION = Regex("""RESOLUTION=\d+x(\d+)""")
 private val QUALITY_IN_URL = Regex("""(?<!\d)(2160|1440|1080|720|576|480|360|240)p?(?!\d)""")
@@ -664,8 +680,65 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
         closeTab(wv)
     }
 
+    /**
+     * A request that is probably a video although its address does not say so (a player asks for a file in pieces: "Range"),
+     * or an address a frame's player reported: Nova asks the server for the first 2 KB and recognises the file itself.
+     */
+    fun probeMedia(s: String, hdr0: Map<String, String>, how: String) {
+        val key = s.substringBefore('?')
+        if (!seen.add("m|$key")) return
+        val page = WebState.pageUrl
+        val hdr = HashMap(hdr0)
+        CookieManager.getInstance().getCookie(s)?.let { hdr["Cookie"] = it }
+        CoroutineScope(Dispatchers.IO).launch {
+            runCatching {
+                val req = okhttp3.Request.Builder().url(s).apply {
+                    hdr.forEach { (k, v) -> if (!k.equals("Range", true) && !k.equals("Accept-Encoding", true)) header(k, v) }
+                    header("Range", "bytes=0-2047")
+                }.build()
+                app.http.newCall(req).execute().use { r ->
+                    val ct = r.header("Content-Type").orEmpty().lowercase()
+                    val buf = ByteArray(2048)
+                    val n = r.body?.byteStream()?.use { it.read(buf) } ?: -1
+                    val head = if (n > 0) String(buf, 0, minOf(n, 64), Charsets.ISO_8859_1) else ""
+                    val total = r.header("Content-Range")?.substringAfter('/')?.toLongOrNull()
+                        ?: if (r.code == 200) r.header("Content-Length")?.toLongOrNull() else null
+                    val kind = when {
+                        head.startsWith("#EXTM3U") || ct.contains("mpegurl") -> "HLS"
+                        head.length >= 8 && head.substring(4, 8) == "ftyp" -> "MP4"
+                        n >= 4 && buf[0] == 0x1A.toByte() && buf[1] == 0x45.toByte() && buf[2] == 0xDF.toByte() && buf[3] == 0xA3.toByte() -> "WEBM"
+                        ct.startsWith("video/mp4") -> "MP4"
+                        ct.startsWith("video/webm") -> "WEBM"
+                        ct.startsWith("video/") && !ct.contains("mp2t") -> "MP4"
+                        else -> null
+                    }
+                    android.util.Log.i("NovaTest", "GRAB media check ($how) ${Uri.parse(s).host}: HTTP ${r.code} · ${ct.substringBefore(';').ifBlank { "no type" }} → ${kind ?: "not a video"}" +
+                        (total?.let { " · ${it / 1048576} MB" } ?: ""))
+                    if (kind == null) return@use
+                    if (kind == "HLS") {
+                        val h = QUALITY_IN_URL.find(s)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+                        addFound(FoundVideo(s, "HLS", page, h, info = "HLS"))
+                        inspect(s, "HLS", page, hdr)
+                    } else {
+                        val h = QUALITY_IN_URL.find(s)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+                        addFound(FoundVideo(s, kind, page, h, info = kind + (total?.takeIf { it > 0 }?.let { " · " + sizeText(it) } ?: "")))
+                    }
+                }
+            }
+        }
+    }
+
     fun attach(webView: WebView) {
         fun current() = webView === WebState.webView
+        val ua0 = runCatching { webView.settings.userAgentString }.getOrNull().orEmpty()
+        if (current()) WebState.onMedia = { u, frame ->
+            if (current() && WebStore.findVideos.value) {
+                val h = HashMap<String, String>()
+                if (ua0.isNotBlank()) h["User-Agent"] = ua0
+                if (frame.isNotBlank()) { h["Referer"] = frame; runCatching { Uri.parse(frame).let { h["Origin"] = "${it.scheme}://${it.authority}" } } }
+                probeMedia(u, h, "player")
+            }
+        }
         webView.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                 val u = request.url
@@ -695,6 +768,10 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
                         main.post { found.replaceAll { if (it.page == WebState.pageUrl) it.copy(protectedDrm = true) else it } }
                     }
                     val m = VIDEO_EXT.find(u.path.orEmpty())
+                    // A file the page's player reads in pieces ("Range") whose address has no video ending (a token, "/stream/…", "/get_video").
+                    if (m == null && !request.isForMainFrame && request.method == "GET" && request.requestHeaders?.get("Range") != null &&
+                        !NOT_VIDEO_EXT.containsMatchIn(u.path.orEmpty()) && u.scheme?.startsWith("http") == true
+                    ) probeMedia(s, request.requestHeaders.orEmpty(), "range")
                     if (m != null) {
                         val ext = m.groupValues[1].lowercase()
                         val page = WebState.pageUrl
