@@ -1319,6 +1319,14 @@ private fun SearchScreen(vm: MainViewModel, onPlay: PlayFn) {
     val only = accounts.firstOrNull { it.id == onlyId }
     val multi = accounts.size > 1
     val acc: (String) -> String? = { id -> if (multi) vm.accountName(id) else null }
+    val favs by vm.favorites.collectAsStateWithLifecycle()
+    // ♥ in front of every result: filled when it is a favourite; a click adds / removes it without leaving the search.
+    val heart: @Composable (SavedItem, @Composable (Modifier) -> Unit) -> Unit = { saved, row ->
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            FavButton(favs.any { it.sameAs(saved) }) { vm.toggleFavorite(saved) }
+            row(Modifier.weight(1f))
+        }
+    }
     val kinds = listOf("all" to "All", "live" to "📺 Channels", "movie" to "🎬 Films", "series" to "🎞 Series")
     val what = when (kind) { "live" -> "channels"; "movie" -> "films"; "series" -> "series"; else -> "channels, films and series" }
     val where = when { only != null -> "in ${only.name}"; multi -> "in all ${accounts.size} servers"; else -> "" }
@@ -1381,30 +1389,35 @@ private fun SearchScreen(vm: MainViewModel, onPlay: PlayFn) {
                 item { SectionTitle("📺 Channels · ${res.channels.size} found$foundIn") }
                 if (res.channels.isEmpty()) item { Text("Nothing found", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) }
                 itemsIndexed(res.channels) { index, ch ->
-                    RowItem(
-                        ch.name, acc(ch.accountId), ch.icon,
-                        onClick = { onPlay(vm.liveItems(res.channels), index) },
-                        onLongClick = { vm.toggleFavorite(vm.saved(ch)) },
-                    )
+                    heart(vm.saved(ch)) { mod ->
+                        RowItem(
+                            ch.name, acc(ch.accountId), ch.icon,
+                            onClick = { onPlay(vm.liveItems(res.channels), index) },
+                            onLongClick = { vm.toggleFavorite(vm.saved(ch)) },
+                            modifier = mod,
+                        )
+                    }
                 }
             }
             val movieRows: LazyListScope.() -> Unit = {
                 item { SectionTitle("🎬 Films · ${res.movies.size} found$foundIn") }
                 if (res.movies.isEmpty()) item { Text("Nothing found", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) }
                 itemsIndexed(res.movies) { _, m ->
-                    RowItem(
-                        m.name,
-                        listOfNotNull(acc(m.accountId), m.rating?.takeIf { it != "0" }?.let { "Rating $it" })
-                            .joinToString("  ·  ").ifBlank { null },
-                        m.icon, onClick = { vm.openMovie(m) },
-                    )
+                    heart(vm.saved(m)) { mod ->
+                        RowItem(
+                            m.name,
+                            listOfNotNull(acc(m.accountId), m.rating?.takeIf { it != "0" }?.let { "Rating $it" })
+                                .joinToString("  ·  ").ifBlank { null },
+                            m.icon, onClick = { vm.openMovie(m) }, modifier = mod,
+                        )
+                    }
                 }
             }
             val seriesRows: LazyListScope.() -> Unit = {
                 item { SectionTitle("🎞 Series · ${res.series.size} found$foundIn") }
                 if (res.series.isEmpty()) item { Text("Nothing found", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) }
                 itemsIndexed(res.series) { _, s ->
-                    RowItem(s.name, acc(s.accountId), s.cover, onClick = { vm.openSeries(s) })
+                    heart(vm.saved(s)) { mod -> RowItem(s.name, acc(s.accountId), s.cover, onClick = { vm.openSeries(s) }, modifier = mod) }
                 }
             }
             when {
