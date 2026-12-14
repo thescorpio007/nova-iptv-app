@@ -69,7 +69,8 @@ fun LoginScreen(vm: MainViewModel, isTv: Boolean = false) {
                 Modifier.fillMaxSize().widthIn(max = 1100.dp).padding(horizontal = 40.dp, vertical = 24.dp),
                 horizontalArrangement = Arrangement.spacedBy(36.dp),
             ) {
-                Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                val leftScroll = rememberScrollState()
+                Column(Modifier.weight(1f).fillMaxHeight().scrollBar(leftScroll).scrollBarLeft(leftScroll).verticalScroll(leftScroll).padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Title(big = true)
                     Text(
                         "Live TV, films and series from your Xtream provider.",
@@ -79,16 +80,19 @@ fun LoginScreen(vm: MainViewModel, isTv: Boolean = false) {
                     RestoreCard(vm, hasAccounts, focusFirst = isTv)
                 }
                 Box(Modifier.width(1.dp).fillMaxHeight().background(MaterialTheme.colorScheme.outlineVariant))
-                Column(Modifier.weight(1.1f).fillMaxHeight().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                val rightScroll = rememberScrollState()
+                Column(Modifier.weight(1.1f).fillMaxHeight().scrollBar(rightScroll).scrollBarLeft(rightScroll).verticalScroll(rightScroll).padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     SignInForm(vm, hasAccounts, accountsText = accounts.joinToString { it.name }, heading = "Or sign in with your Xtream details")
                 }
             }
         } else {
+            val narrowScroll = rememberScrollState()
             Column(
                 Modifier
                     .widthIn(max = 560.dp)
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
+                    .scrollBar(narrowScroll).scrollBarLeft(narrowScroll)
+                    .verticalScroll(narrowScroll)
                     .padding(24.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -214,5 +218,54 @@ private fun SignInForm(vm: MainViewModel, hasAccounts: Boolean, accountsText: St
         else OutlinedButton(onClick = { vm.welcomeForm.value = false }) { Text("← Back") }
         if (busy) CircularProgressIndicator(Modifier.size(24.dp))
     }
+    PlayLinkBox(vm)
     Spacer(Modifier.height(8.dp))
+}
+
+/**
+ * ▶ Play a link: one video, one channel or a whole M3U list. Nova checks what it is (like the Open link tab) and plays it;
+ * a link of the Xtream kind (…/get.php?username=…&password=…) can also be saved as a full account in one tap.
+ */
+@Composable
+private fun PlayLinkBox(vm: MainViewModel) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var link by remember { mutableStateOf("") }
+    val text = link.trim()
+    val xtream = remember(text) { if (text.startsWith("http", ignoreCase = true)) XtreamApi.parseLink(text) else null }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(top = 10.dp)
+            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.08f), RoundedCornerShape(16.dp))
+            .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.7f), RoundedCornerShape(16.dp))
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text("▶ Play a link", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+        Text(
+            "A video, a channel or a whole M3U list. Nova checks what it is and plays it. " +
+                "A link of the Xtream kind (…/get.php?username=…) can also be saved as an account.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp,
+        )
+        TvTextField(
+            value = link, onValueChange = { link = it },
+            label = { Text("Video, channel or M3U link") }, singleLine = true,
+            trailingIcon = { PasteButton { link = it } },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Button(onClick = { if (text.startsWith("http", ignoreCase = true)) com.nova.iptv.ui.LinkActions.play(context, text) else android.widget.Toast.makeText(context, "Paste a link that starts with http", android.widget.Toast.LENGTH_SHORT).show() }, enabled = text.isNotEmpty()) {
+                Text("▶ Play")
+            }
+            if (xtream != null) OutlinedButton(onClick = {
+                val host = xtream.first.substringAfter("://").substringBefore('/').substringBefore(':')
+                vm.login(host, xtream.first, xtream.second, xtream.third)
+            }) { Text("➕ Add as account") }
+        }
+        if (xtream != null) Text(
+            "This is an Xtream link: “Add as account” gives you the full catalogue (groups, films, series, TV guide), not just the list.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp,
+        )
+    }
 }
