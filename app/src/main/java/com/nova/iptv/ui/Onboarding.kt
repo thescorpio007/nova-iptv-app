@@ -205,8 +205,10 @@ fun WelcomeScreen(vm: MainViewModel, isTv: Boolean) {
                     )
                 }
             }
+            val pageScroll = rememberScrollState()
             if (wide) {
-                Row(Modifier.fillMaxSize().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                // A short window (PC emulator, tablet): the whole page scrolls, with a bar on both sides.
+                Row(Modifier.fillMaxSize().scrollBar(pageScroll).scrollBarLeft(pageScroll).verticalScroll(pageScroll).padding(horizontal = 24.dp, vertical = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     Column(Modifier.weight(1.2f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) { NovaMark(40); Spacer(Modifier.width(10.dp)); NovaName(30)
                             Text("  · IPTV player", color = Color(0xFF9FB2D8), fontSize = 14.sp) }
@@ -215,7 +217,7 @@ fun WelcomeScreen(vm: MainViewModel, isTv: Boolean) {
                     Column(Modifier.weight(1f).padding(top = 52.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) { ReceiveNovaQr(inline = true); webTile(); about(); DownloadsTile(vm) }
                 }
             } else {
-                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.fillMaxSize().scrollBar(pageScroll).scrollBarLeft(pageScroll).verticalScroll(pageScroll).padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) { NovaMark(34); Spacer(Modifier.width(8.dp)); NovaName(26)
                         Text("  · IPTV player", color = Color(0xFF9FB2D8), fontSize = 13.sp) }
                     iptvTile(Modifier.height(190.dp)); ReceiveNovaQr(inline = true); smallTiles(); about(); webTile(); DownloadsTile(vm)

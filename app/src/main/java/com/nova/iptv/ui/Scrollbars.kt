@@ -39,7 +39,7 @@ private class BarInfo(
     val label: String?,
 )
 
-private fun Modifier.scrollBar(info: () -> BarInfo, scrolling: () -> Boolean, scrollTo: (Float) -> Unit): Modifier = composed {
+private fun Modifier.scrollBar(info: () -> BarInfo, scrolling: () -> Boolean, scrollTo: (Float) -> Unit, left: Boolean = false): Modifier = composed {
     var dragging by remember { mutableStateOf(false) }
     val measurer = rememberTextMeasurer()
     val track = Color(0x55000000)
@@ -51,7 +51,7 @@ private fun Modifier.scrollBar(info: () -> BarInfo, scrolling: () -> Boolean, sc
             if (i.visible >= 0.999f) return@drawWithContent
             val w = 7.dp.toPx()
             val pad = 4.dp.toPx()
-            val x = size.width - w - 3.dp.toPx()
+            val x = if (left) 3.dp.toPx() else size.width - w - 3.dp.toPx()
             val h = size.height - pad * 2
             drawRoundRect(track, Offset(x, pad), Size(w, h), CornerRadius(w / 2))
             val th = (h * i.visible).coerceAtLeast(28.dp.toPx())
@@ -63,7 +63,7 @@ private fun Modifier.scrollBar(info: () -> BarInfo, scrolling: () -> Boolean, sc
                 val bw = text.size.width + 16.dp.toPx()
                 val bh = text.size.height + 8.dp.toPx()
                 val by = (ty + th / 2 - bh / 2).coerceIn(0f, size.height - bh)
-                val bx = x - bw - 6.dp.toPx()
+                val bx = if (left) x + w + 6.dp.toPx() else x - bw - 6.dp.toPx()
                 drawRoundRect(Color(0xCC000000), Offset(bx, by), Size(bw, bh), CornerRadius(8.dp.toPx()))
                 drawText(text, topLeft = Offset(bx + 8.dp.toPx(), by + 4.dp.toPx()))
             }
@@ -72,7 +72,8 @@ private fun Modifier.scrollBar(info: () -> BarInfo, scrolling: () -> Boolean, sc
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                 // Only the bar's own strip on the right; the rest of the list scrolls as usual.
-                if (down.position.x < size.width - 26.dp.toPx() || info().visible >= 0.999f) return@awaitEachGesture
+                val inStrip = if (left) down.position.x <= 26.dp.toPx() else down.position.x >= size.width - 26.dp.toPx()
+                if (!inStrip || info().visible >= 0.999f) return@awaitEachGesture
                 down.consume()
                 dragging = true
                 scrollTo(down.position.y / size.height)
@@ -142,5 +143,21 @@ fun Modifier.scrollBar(state: ScrollState): Modifier = composed {
         },
         scrolling = { state.isScrollInProgress },
         scrollTo = { f -> scope.launch { state.scrollTo((f.coerceIn(0f, 1f) * state.maxValue).toInt()) } },
+    )
+}
+
+/** The same bar, drawn on the LEFT edge too (mouse / touch on a window or tablet: grab it from either side). */
+fun Modifier.scrollBarLeft(state: ScrollState): Modifier = composed {
+    val scope = rememberCoroutineScope()
+    scrollBar(
+        info = {
+            val max = state.maxValue
+            val view = state.viewportSize
+            if (max <= 0 || max == Int.MAX_VALUE || view <= 0) BarInfo(0f, 1f, null)
+            else BarInfo(state.value.toFloat() / max, view.toFloat() / (max + view), null)
+        },
+        scrolling = { state.isScrollInProgress },
+        scrollTo = { f -> scope.launch { state.scrollTo((f.coerceIn(0f, 1f) * state.maxValue).toInt()) } },
+        left = true,
     )
 }
