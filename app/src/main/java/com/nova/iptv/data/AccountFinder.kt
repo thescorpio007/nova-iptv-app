@@ -24,6 +24,8 @@ object AccountFinder {
     private val numberRx = Regex("""(?<![\d.])\d{10,24}(?![\d.])""")
     private val keywords = setOf("live", "movie", "movies", "series", "timeshift", "streaming", "play", "hls", "vod", "radio")
     private const val MAX_TESTS = 8
+    private val reqLineRx = Regex("""(?:GET|POST)\s+(\S+)\s+HTTP""", RegexOption.IGNORE_CASE)
+    private val hostLineRx = Regex("""Host:\s*([^\s\r\n]+)""", RegexOption.IGNORE_CASE)
 
     private fun origin(u: okhttp3.HttpUrl): String {
         val port = if (u.port == 80 && u.scheme == "http" || u.port == 443 && u.scheme == "https") "" else ":${u.port}"
@@ -33,8 +35,22 @@ object AccountFinder {
     fun urls(text: String): List<String> =
         urlRx.findAll(text).map { it.value.trimEnd('.', ',', ';', ')', ']') }.distinct().toList()
 
+    /** A pasted packet dump ("GET /path HTTP/1.1" + "Host: server") has no absolute URL; this rebuilds one per request so urls() can find it. */
+    private fun withAbsoluteUrls(text: String): String {
+        if (!text.contains("Host:", true)) return text
+        val sb = StringBuilder(text)
+        for (block in text.split(Regex("""(?=(?:GET|POST)\s+\S)"""))) {
+            val path = reqLineRx.find(block)?.groupValues?.get(1) ?: continue
+            if (path.startsWith("http", true)) continue
+            val host = hostLineRx.find(block)?.groupValues?.get(1) ?: continue
+            sb.append("\nhttp://").append(host).append(path)
+        }
+        return sb.toString()
+    }
+
     /** Candidates in the order worth testing (clean stream addresses first, guesses last). */
-    fun find(text: String): List<Candidate> {
+    fun find(rawText: String): List<Candidate> {
+        val text = withAbsoluteUrls(rawText)
         val found = LinkedHashMap<String, Candidate>()
         val bare = LinkedHashSet<String>()
         for (raw in urls(text)) {

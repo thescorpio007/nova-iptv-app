@@ -46,7 +46,33 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import com.nova.iptv.data.AccountFinder
+import com.nova.iptv.data.CaptureReader
 import com.nova.iptv.data.XtreamApi
+
+/** Shared between the "📂 Upload captured file" button and the "▶ Play a link" box's own 🔎 Find account, so results from either show in the same list. */
+private class FinderState {
+    var finding by mutableStateOf(false)
+    var searched by mutableStateOf(false)
+    var found by mutableStateOf<List<Pair<AccountFinder.Candidate, AccountFinder.Result?>>>(emptyList())
+
+    suspend fun run(api: XtreamApi, text: String) {
+        finding = true
+        searched = true
+        val cands = AccountFinder.find(text)
+        found = cands.map { it to null }
+        cands.forEachIndexed { i, c ->
+            val r = AccountFinder.test(api, c)
+            found = found.toMutableList().also { it[i] = c to r }
+        }
+        finding = false
+    }
+}
 
 /**
  * Sign-in page. "Restore backup" comes first (green box at the top on a phone, the left column on a
@@ -60,6 +86,7 @@ fun LoginScreen(vm: MainViewModel, isTv: Boolean = false) {
     // First start: Back returns to the welcome screen.
     BackHandler(enabled = !hasAccounts) { vm.welcomeForm.value = false }
 
+    val finder = remember { FinderState() }
     BoxWithConstraints(
         Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
         contentAlignment = Alignment.TopCenter,
@@ -79,11 +106,13 @@ fun LoginScreen(vm: MainViewModel, isTv: Boolean = false) {
                     )
                     Spacer(Modifier.height(8.dp))
                     RestoreCard(vm, hasAccounts, focusFirst = isTv)
+                    Spacer(Modifier.height(4.dp))
+                    UploadCaptureButton(vm, finder)
                 }
                 Box(Modifier.width(1.dp).fillMaxHeight().background(MaterialTheme.colorScheme.outlineVariant))
                 val rightScroll = rememberScrollState()
                 Column(Modifier.weight(1.1f).fillMaxHeight().scrollBar(rightScroll).scrollBarLeft(rightScroll).verticalScroll(rightScroll).padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SignInForm(vm, hasAccounts, accountsText = accounts.joinToString { it.name }, heading = "Or sign in with your Xtream details")
+                    SignInForm(vm, hasAccounts, accountsText = accounts.joinToString { it.name }, heading = "Or sign in with your Xtream details", finder = finder)
                 }
             }
         } else {
@@ -99,6 +128,7 @@ fun LoginScreen(vm: MainViewModel, isTv: Boolean = false) {
             ) {
                 Title(big = false)
                 RestoreCard(vm, hasAccounts, focusFirst = isTv)
+                UploadCaptureButton(vm, finder)
                 Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.weight(1f).height(1.dp).background(MaterialTheme.colorScheme.outlineVariant))
                     Text(
@@ -107,9 +137,18 @@ fun LoginScreen(vm: MainViewModel, isTv: Boolean = false) {
                     )
                     Box(Modifier.weight(1f).height(1.dp).background(MaterialTheme.colorScheme.outlineVariant))
                 }
-                SignInForm(vm, hasAccounts, accountsText = accounts.joinToString { it.name }, heading = null)
+                SignInForm(vm, hasAccounts, accountsText = accounts.joinToString { it.name }, heading = null, finder = finder)
             }
         }
+    }
+}
+
+/** A small ✕ beside Paste that empties the field; shown only once there's something to clear. */
+@Composable
+private fun ClearButton(visible: Boolean, onClick: () -> Unit) {
+    if (!visible) return
+    FocusBox(onClick = onClick, shape = RoundedCornerShape(16.dp), modifier = Modifier.padding(end = 4.dp)) {
+        Text("✕", fontSize = 14.sp, modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp))
     }
 }
 
@@ -141,8 +180,51 @@ private fun RestoreCard(vm: MainViewModel, hasAccounts: Boolean, focusFirst: Boo
     if (focusFirst) LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
 }
 
+/**
+ * 📂 Upload captured file: reads a Wireshark .pcapng/.cap capture, or a .txt copy of the packets, straight from the
+ * device — no pasting needed. Results land in the same found-accounts list as 🔎 Find account below.
+ */
 @Composable
-private fun SignInForm(vm: MainViewModel, hasAccounts: Boolean, accountsText: String, heading: String?) {
+private fun UploadCaptureButton(vm: MainViewModel, finder: FinderState) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
+    val app = context.applicationContext as com.nova.iptv.NovaApp
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            finder.finding = true
+            finder.searched = true
+            val text = withContext(Dispatchers.IO) {
+                try {
+                    val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    when {
+                        bytes == null -> null
+                        CaptureReader.looksLikePcapng(bytes) -> CaptureReader.httpText(bytes)
+                        else -> String(bytes, Charsets.ISO_8859_1)
+                    }
+                } catch (e: Exception) {
+                    null
+                }
+            }
+            if (text.isNullOrBlank()) {
+                finder.finding = false
+                android.widget.Toast.makeText(context, "Could not read that file, or it had no HTTP requests in it", android.widget.Toast.LENGTH_LONG).show()
+            } else {
+                finder.run(app.api, text)
+            }
+        }
+    }
+    OutlinedButton(onClick = { launcher.launch("*/*") }, enabled = !finder.finding, modifier = Modifier.padding(top = 10.dp)) {
+        Text(if (finder.finding) "Reading…" else "📂 Upload captured file")
+    }
+    Text(
+        "A Wireshark .pcapng/.cap capture, or a .txt copy of the packets — Nova scans it for Xtream accounts.",
+        color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp,
+    )
+}
+
+@Composable
+private fun SignInForm(vm: MainViewModel, hasAccounts: Boolean, accountsText: String, heading: String?, finder: FinderState) {
     val busy by vm.loginBusy.collectAsStateWithLifecycle()
     val error by vm.loginError.collectAsStateWithLifecycle()
     var name by remember { mutableStateOf("") }
@@ -184,14 +266,14 @@ private fun SignInForm(vm: MainViewModel, hasAccounts: Boolean, accountsText: St
         onValueChange = { setServer(it) },
         label = { Text("Server URL or M3U link") }, singleLine = true,
         placeholder = { Text("http://example.com:8080") },
-        trailingIcon = { PasteButton { setServer(it) } },
+        trailingIcon = { Row(verticalAlignment = Alignment.CenterVertically) { ClearButton(server.isNotEmpty()) { server = "" }; PasteButton { setServer(it) } } },
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
         modifier = Modifier.fillMaxWidth(),
     )
     TvTextField(
         value = user, onValueChange = { user = it },
         label = { Text("Username") }, singleLine = true,
-        trailingIcon = { PasteButton { user = it } },
+        trailingIcon = { Row(verticalAlignment = Alignment.CenterVertically) { ClearButton(user.isNotEmpty()) { user = "" }; PasteButton { user = it } } },
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
         modifier = Modifier.fillMaxWidth(),
     )
@@ -201,6 +283,7 @@ private fun SignInForm(vm: MainViewModel, hasAccounts: Boolean, accountsText: St
         visualTransformation = if (showPass) VisualTransformation.None else PasswordVisualTransformation(),
         trailingIcon = {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                ClearButton(pass.isNotEmpty()) { pass = "" }
                 PasteButton { pass = it }
                 FocusBox(onClick = { showPass = !showPass }, shape = RoundedCornerShape(16.dp), modifier = Modifier.padding(end = 6.dp)) {
                     Text(if (showPass) "🙈" else "👁", fontSize = 16.sp, modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp))
@@ -219,7 +302,7 @@ private fun SignInForm(vm: MainViewModel, hasAccounts: Boolean, accountsText: St
         else OutlinedButton(onClick = { vm.welcomeForm.value = false }) { Text("← Back") }
         if (busy) CircularProgressIndicator(Modifier.size(24.dp))
     }
-    PlayLinkBox(vm)
+    PlayLinkBox(vm, finder)
     Spacer(Modifier.height(8.dp))
 }
 
@@ -228,16 +311,14 @@ private fun SignInForm(vm: MainViewModel, hasAccounts: Boolean, accountsText: St
  * a link of the Xtream kind (…/get.php?username=…&password=…) can also be saved as a full account in one tap.
  */
 @Composable
-private fun PlayLinkBox(vm: MainViewModel) {
+private fun PlayLinkBox(vm: MainViewModel, finder: FinderState) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var link by remember { mutableStateOf("") }
     val text = link.trim()
     val xtream = remember(text) { if (text.startsWith("http", ignoreCase = true) && !text.contains(' ') && !text.contains('\n')) XtreamApi.parseLink(text) else null }
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val scope = rememberCoroutineScope()
     val app = context.applicationContext as com.nova.iptv.NovaApp
-    var finding by remember { mutableStateOf(false) }
-    var searched by remember { mutableStateOf(false) }
-    var found by remember { mutableStateOf<List<Pair<com.nova.iptv.data.AccountFinder.Candidate, com.nova.iptv.data.AccountFinder.Result?>>>(emptyList()) }
+    val finding = finder.finding; val searched = finder.searched; val found = finder.found
     Column(
         Modifier
             .fillMaxWidth()
@@ -264,19 +345,9 @@ private fun PlayLinkBox(vm: MainViewModel) {
             Button(onClick = { if (text.startsWith("http", ignoreCase = true)) com.nova.iptv.ui.LinkActions.play(context, text) else android.widget.Toast.makeText(context, "Paste a link that starts with http", android.widget.Toast.LENGTH_SHORT).show() }, enabled = text.isNotEmpty()) {
                 Text("▶ Play")
             }
-            OutlinedButton(enabled = !finding, onClick = {
-                val cands = com.nova.iptv.data.AccountFinder.find(text)
-                searched = true
-                found = cands.map { it to null }
-                finding = true
-                scope.launch {
-                    cands.forEachIndexed { i, c ->
-                        val r = com.nova.iptv.data.AccountFinder.test(app.api, c)
-                        found = found.toMutableList().also { it[i] = c to r }
-                    }
-                    finding = false
-                }
-            }) { Text(if (finding) "Testing…" else "🔎 Find account") }
+            OutlinedButton(enabled = !finding, onClick = { scope.launch { finder.run(app.api, text) } }) {
+                Text(if (finding) "Testing…" else "🔎 Find account")
+            }
             if (xtream != null) OutlinedButton(onClick = {
                 val host = xtream.first.substringAfter("://").substringBefore('/').substringBefore(':')
                 vm.login(host, xtream.first, xtream.second, xtream.third)
