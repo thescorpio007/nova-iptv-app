@@ -9,6 +9,7 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.lifecycleScope
 import com.nova.iptv.NovaApp
+import com.nova.iptv.data.AccountFinder
 import com.nova.iptv.data.ItemType
 import com.nova.iptv.data.SavedItem
 import com.nova.iptv.player.PlayItem
@@ -112,7 +113,9 @@ class OpenWithActivity : ComponentActivity() {
             openWeb(link)
             return
         }
-        val choices = arrayOf("▶  Play now", "⬇▶  Download & watch", "⬇  Download only", "Cancel")
+        val cands = AccountFinder.find(intent.getStringExtra(Intent.EXTRA_TEXT) ?: link).filter { it.rank <= 2 }
+        val choices = (listOf("▶  Play now", "⬇▶  Download & watch", "⬇  Download only") +
+            (if (cands.isNotEmpty()) listOf("🔎  Check & add as account") else emptyList()) + "Cancel").toTypedArray()
         android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle("▶ Nova IPTV — " + LinkActions.title(link))
             .setItems(choices) { _, which ->
@@ -123,11 +126,35 @@ class OpenWithActivity : ComponentActivity() {
                         LinkActions.download(this, link)
                         Toast.makeText(this, "Download added — see Downloads in Nova", Toast.LENGTH_LONG).show()
                     }
+                    3 -> if (cands.isNotEmpty()) {
+                        addFound(cands)
+                        return@setItems
+                    }
                 }
                 finish()
             }
             .setOnCancelListener { finish() }
             .show()
+    }
+
+    /** Tests the accounts found in the shared text; the first one that works is saved. */
+    private fun addFound(cands: List<AccountFinder.Candidate>) {
+        val app = application as NovaApp
+        Toast.makeText(this, "Checking the account…", Toast.LENGTH_SHORT).show()
+        lifecycleScope.launch {
+            var done = false
+            for (c in cands) {
+                val r = AccountFinder.test(app.api, c)
+                if (r.ok) {
+                    AccountFinder.save(app, c)
+                    Toast.makeText(this@OpenWithActivity, "Account added: ${c.server.substringAfter("://")} · ${r.text}", Toast.LENGTH_LONG).show()
+                    done = true
+                    break
+                }
+            }
+            if (!done) Toast.makeText(this@OpenWithActivity, "No working account in this link (${cands.size} tested)", Toast.LENGTH_LONG).show()
+            finish()
+        }
     }
 
     // ------------------------------------------------------------------ what was opened

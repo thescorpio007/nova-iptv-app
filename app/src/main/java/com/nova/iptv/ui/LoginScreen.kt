@@ -33,6 +33,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -231,7 +232,12 @@ private fun PlayLinkBox(vm: MainViewModel) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var link by remember { mutableStateOf("") }
     val text = link.trim()
-    val xtream = remember(text) { if (text.startsWith("http", ignoreCase = true)) XtreamApi.parseLink(text) else null }
+    val xtream = remember(text) { if (text.startsWith("http", ignoreCase = true) && !text.contains(' ') && !text.contains('\n')) XtreamApi.parseLink(text) else null }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val app = context.applicationContext as com.nova.iptv.NovaApp
+    var finding by remember { mutableStateOf(false) }
+    var searched by remember { mutableStateOf(false) }
+    var found by remember { mutableStateOf<List<Pair<com.nova.iptv.data.AccountFinder.Candidate, com.nova.iptv.data.AccountFinder.Result?>>>(emptyList()) }
     Column(
         Modifier
             .fillMaxWidth()
@@ -249,7 +255,7 @@ private fun PlayLinkBox(vm: MainViewModel) {
         )
         TvTextField(
             value = link, onValueChange = { link = it },
-            label = { Text("Video, channel or M3U link") }, singleLine = true,
+            label = { Text("Link, M3U list, or pasted capture text") }, singleLine = false, maxLines = 4,
             trailingIcon = { PasteButton { link = it } },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
             modifier = Modifier.fillMaxWidth(),
@@ -258,10 +264,39 @@ private fun PlayLinkBox(vm: MainViewModel) {
             Button(onClick = { if (text.startsWith("http", ignoreCase = true)) com.nova.iptv.ui.LinkActions.play(context, text) else android.widget.Toast.makeText(context, "Paste a link that starts with http", android.widget.Toast.LENGTH_SHORT).show() }, enabled = text.isNotEmpty()) {
                 Text("▶ Play")
             }
+            OutlinedButton(enabled = !finding, onClick = {
+                val cands = com.nova.iptv.data.AccountFinder.find(text)
+                searched = true
+                found = cands.map { it to null }
+                finding = true
+                scope.launch {
+                    cands.forEachIndexed { i, c ->
+                        val r = com.nova.iptv.data.AccountFinder.test(app.api, c)
+                        found = found.toMutableList().also { it[i] = c to r }
+                    }
+                    finding = false
+                }
+            }) { Text(if (finding) "Testing…" else "🔎 Find account") }
             if (xtream != null) OutlinedButton(onClick = {
                 val host = xtream.first.substringAfter("://").substringBefore('/').substringBefore(':')
                 vm.login(host, xtream.first, xtream.second, xtream.third)
             }) { Text("➕ Add as account") }
+        }
+        if (searched && found.isEmpty()) Text(
+            "No account found in this text. Paste a stream address (http://server:port/user/pass/id), a get.php link or the whole capture.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp,
+        )
+        found.forEach { (c, r) ->
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(c.server.substringAfter("://") + " · " + c.user, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                    Text(r?.text ?: "Testing…", fontSize = 12.sp,
+                        color = if (r?.ok == true) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (r?.ok == true) Button(onClick = {
+                    vm.login(c.server.substringAfter("://").substringBefore('/').substringBefore(':'), c.server, c.user, c.pass)
+                }) { Text("➕ Add") }
+            }
         }
         if (xtream != null) Text(
             "This is an Xtream link: “Add as account” gives you the full catalogue (groups, films, series, TV guide), not just the list.",
