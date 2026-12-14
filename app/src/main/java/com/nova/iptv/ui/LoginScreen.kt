@@ -337,7 +337,7 @@ private fun PlayLinkBox(vm: MainViewModel, finder: FinderState) {
         TvTextField(
             value = link, onValueChange = { link = it },
             label = { Text("Link, M3U list, or pasted capture text") }, singleLine = false, maxLines = 4,
-            trailingIcon = { PasteButton { link = it } },
+            trailingIcon = { Row(verticalAlignment = Alignment.CenterVertically) { ClearButton(link.isNotEmpty()) { link = "" }; PasteButton { link = it } } },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
             modifier = Modifier.fillMaxWidth(),
         )
