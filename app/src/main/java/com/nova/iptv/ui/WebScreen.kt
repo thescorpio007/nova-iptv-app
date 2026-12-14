@@ -40,6 +40,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -141,6 +142,47 @@ private object Grabbed {
         list.value = if (olderThanToday) list.value.filter { it.at >= day } else emptyList()
         save()
     }
+}
+
+/** A page you actually played, in order (newest first). */
+data class PlayedPage(val url: String, val title: String, val page: String, val at: Long)
+
+/** 📜 History: the last 30 addresses you genuinely played from the Web tab (never an ad popup, never a plain download) — kept in Nova's own file. */
+private object WebHistory {
+    val list = kotlinx.coroutines.flow.MutableStateFlow<List<PlayedPage>>(emptyList())
+    private var file: java.io.File? = null
+    private val io = CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
+    private const val MAX = 30
+
+    fun init(context: android.content.Context) {
+        if (file != null) return
+        val f = java.io.File(context.filesDir, "web-history.json")
+        file = f
+        list.value = runCatching {
+            val a = org.json.JSONArray(f.readText())
+            (0 until a.length()).map { i -> a.getJSONObject(i).let { o -> PlayedPage(o.getString("u"), o.optString("t"), o.optString("p"), o.optLong("a")) } }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun save() {
+        val f = file ?: return
+        val snap = list.value
+        io.launch {
+            runCatching {
+                val a = org.json.JSONArray()
+                snap.forEach { p -> a.put(org.json.JSONObject().put("u", p.url).put("t", p.title).put("p", p.page).put("a", p.at)) }
+                val tmp = java.io.File(f.parentFile, f.name + ".tmp"); tmp.writeText(a.toString()); tmp.renameTo(f)
+            }
+        }
+    }
+
+    fun add(url: String, title: String, page: String) {
+        val entry = PlayedPage(url, title, page, System.currentTimeMillis())
+        list.value = (listOf(entry) + list.value.filterNot { it.url == url }).take(MAX)
+        save()
+    }
+
+    fun clear() { list.value = emptyList(); save() }
 }
 
 /** The web page being shown (kept while you move to other tabs). */
@@ -319,8 +361,12 @@ private object FilterBridge {
  * (a <video> / <source> address, a fetch / XHR to a video list or file). Nova then checks the answer itself.
  */
 private const val MEDIA_JS = "(function(){try{if(window.__novaMedia)return;window.__novaMedia=1;var N=window.NovaFilters;if(!N||!N.media)return;var sent={};" +
-    "function rep(u){try{if(!u||u.indexOf('blob:')==0||u.indexOf('data:')==0)return;u=new URL(u,location.href).href;if(sent[u]||sent.__n>60)return;sent[u]=1;sent.__n=(sent.__n||0)+1;N.media(u,location.href);}catch(e){}}" +
-    "function scan(){try{document.querySelectorAll('video,audio,video source').forEach(function(v){rep(v.currentSrc||v.src);});}catch(e){}}setInterval(scan,1500);" +
+    "function rep(u){try{if(!u||u.indexOf('data:')==0)return;if(u.indexOf('blob:')==0){if(sent.__blob)return;sent.__blob=1;N.media('blob:detected',location.href);return;}" +
+    "u=new URL(u,location.href).href;if(sent[u]||sent.__n>60)return;sent[u]=1;sent.__n=(sent.__n||0)+1;N.media(u,location.href);}catch(e){}}" +
+    "function scan(){try{document.querySelectorAll('video,audio,video source').forEach(function(v){rep(v.currentSrc||v.src);});}catch(e){}}setInterval(scan,600);" +
+    // Fires the moment a player picks its source, instead of waiting for the next poll.
+    "document.addEventListener('loadedmetadata',function(ev){try{var v=ev.target;rep(v.currentSrc||v.src);}catch(e){}},true);" +
+    "document.addEventListener('playing',function(ev){try{var v=ev.target;rep(v.currentSrc||v.src);}catch(e){}},true);" +
     "var of=window.fetch;if(of)window.fetch=function(){try{var a=arguments[0];var u=typeof a==='string'?a:(a&&a.url);if(u&&/\\.(m3u8|mp4|mpd|webm|mkv)(\\?|\\/|,|$)/i.test(u))rep(u);}catch(e){}return of.apply(this,arguments);};" +
     "var ox=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(m,u){try{if(u&&/\\.(m3u8|mp4|mpd|webm|mkv)(\\?|\\/|,|$)/i.test(String(u)))rep(String(u));}catch(e){}return ox.apply(this,arguments);};" +
     "}catch(e){}})();"
@@ -331,6 +377,18 @@ private val DRM_HINT = Regex("""widevine|playready|fairplay|/license""", RegexOp
 private val RESOLUTION = Regex("""RESOLUTION=\d+x(\d+)""")
 private val QUALITY_IN_URL = Regex("""(?<!\d)(2160|1440|1080|720|576|480|360|240)p?(?!\d)""")
 private val EXTINF = Regex("""#EXTINF:([\d.]+)""")
+private val DASH_HEIGHT = Regex("""height="(\d+)"""")
+private val DASH_DURATION = Regex("""mediaPresentationDuration="([^"]+)"""")
+private val DASH_PT = Regex("""PT(?:(\d+)H)?(?:(\d+)M)?(?:([\d.]+)S)?""")
+
+/** "PT1H32M5S" → 5525.0 (an ISO-8601 duration, as DASH manifests write it). */
+private fun dashDurationSeconds(iso: String): Double {
+    val m = DASH_PT.find(iso) ?: return 0.0
+    val h = m.groupValues[1].toDoubleOrNull() ?: 0.0
+    val mi = m.groupValues[2].toDoubleOrNull() ?: 0.0
+    val s = m.groupValues[3].toDoubleOrNull() ?: 0.0
+    return h * 3600 + mi * 60 + s
+}
 private const val SEARCH = "https://duckduckgo.com/?q="
 private const val NOVA_FOLDER = "content://com.android.externalstorage.documents/document/primary%3ADownload%2FNovaIPTV"
 private const val DESKTOP_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.0.0 Safari/537.36"
@@ -354,7 +412,11 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
     val kids by WebStore.kidsMode.collectAsStateWithLifecycle()
     val flags by WebStore.flags.collectAsStateWithLifecycle()
     val allow by WebStore.allowSites.collectAsStateWithLifecycle()
+    val blockedSites by WebStore.blockedSites.collectAsStateWithLifecycle()
     val offer by WebStore.restoreOffer.collectAsStateWithLifecycle()
+    remember { WebHistory.init(context); true }
+    val playHistory by WebHistory.list.collectAsStateWithLifecycle()
+    var historyOpen by remember { mutableStateOf(false) }
     val hasPin = vm.appStorage.hasPin
 
     var address by remember { mutableStateOf(WebState.pageUrl) }
@@ -373,6 +435,9 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
     var clearAsk by remember { mutableStateOf(false) }
     /** Video addresses already seen on this page (read from the web engine's own threads). */
     val seen = remember { java.util.concurrent.ConcurrentHashMap.newKeySet<String>() }
+    // 🧪 Test all: null = not tested, true = plays, false = refused — key is FoundVideo.key.
+    val testResults = remember { androidx.compose.runtime.mutableStateMapOf<String, Boolean?>() }
+    var testing by remember { mutableStateOf(false) }
     var listOpen by remember { mutableStateOf(false) }
     var choose by remember { mutableStateOf<FoundVideo?>(null) }
     var settingsOpen by remember { mutableStateOf(false) }
@@ -459,7 +524,14 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
                         val info = if (text.contains("#EXT-X-ENDLIST") && sec > 30) "HLS · " + durationText(sec) else "HLS · live"
                         main.post { found.replaceAll { if (it.url == url) it.copy(info = info, protectedDrm = it.protectedDrm || drm) else it } }
                     }
-                } else if (kind != "DASH") {
+                } else if (kind == "DASH") {
+                    val text = get(url).use { it.body?.string().orEmpty() }
+                    val drm = text.contains("ContentProtection", ignoreCase = true)
+                    val best = DASH_HEIGHT.findAll(text).mapNotNull { it.groupValues[1].toIntOrNull() }.maxOrNull() ?: 0
+                    val secs = DASH_DURATION.find(text)?.let { dashDurationSeconds(it.groupValues[1]) }
+                    val info = "DASH" + (secs?.takeIf { it > 0 }?.let { " · " + durationText(it) } ?: "")
+                    main.post { found.replaceAll { if (it.url == url) it.copy(info = info, height = if (best > 0) best else it.height, protectedDrm = drm) else it } }
+                } else {
                     val size = get(url, head = true).use { it.header("Content-Length")?.toLongOrNull() ?: 0L }
                     if (size > 0) main.post { found.replaceAll { if (it.url == url) it.copy(info = "$kind · " + sizeText(size)) else it } }
                 }
@@ -479,13 +551,17 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
             Toast.makeText(context, "👶 Blocked for children: $why", Toast.LENGTH_LONG).show()
             return
         }
+        if (AdBlock.siteOf(Uri.parse(url).host) in WebStore.blockedSites.value) {
+            Toast.makeText(context, "🚫 This address is blocked — tap 🚫 beside Settings to unblock it", Toast.LENGTH_LONG).show()
+            return
+        }
         showPage = true
         address = url
         WebState.userNavAt = System.currentTimeMillis()
         WebState.userNavSite = AdBlock.siteOf(Uri.parse(url).host)
         // A clean start: the old page stops and is covered until the new one shows (never a stale page under a new address).
         navCover = url; navProblem = null
-        blocked = 0; WebState.removed.value = 0; found.clear(); seen.clear()
+        blocked = 0; WebState.removed.value = 0; found.clear(); seen.clear(); testResults.clear()
         WebState.webView?.stopLoading()
         WebState.webView?.loadUrl(url)
     }
@@ -558,7 +634,7 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
         WebState.pageSite = Uri.parse(u).host.orEmpty()
         address = u
         title = WebState.titles[wv].orEmpty(); pageName = ""
-        found.clear(); seen.clear(); blocked = 0; WebState.removed.value = 0
+        found.clear(); seen.clear(); testResults.clear(); blocked = 0; WebState.removed.value = 0
         WebState.visitStart = System.currentTimeMillis()
         canBack = wv.canGoBack()
         showPage = u.isNotBlank()
@@ -733,10 +809,17 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
         val ua0 = runCatching { webView.settings.userAgentString }.getOrNull().orEmpty()
         if (current()) WebState.onMedia = { u, frame ->
             if (current() && WebStore.findVideos.value) {
-                val h = HashMap<String, String>()
-                if (ua0.isNotBlank()) h["User-Agent"] = ua0
-                if (frame.isNotBlank()) { h["Referer"] = frame; runCatching { Uri.parse(frame).let { h["Origin"] = "${it.scheme}://${it.authority}" } } }
-                probeMedia(u, h, "player")
+                if (u == "blob:detected") {
+                    if (seen.add("blob|${WebState.pageUrl}")) addFound(
+                        FoundVideo("blob:" + WebState.pageUrl, "BLOB", WebState.pageUrl,
+                            info = "Playing in the page itself (blob) — Nova can't grab a direct link to this one"),
+                    )
+                } else {
+                    val h = HashMap<String, String>()
+                    if (ua0.isNotBlank()) h["User-Agent"] = ua0
+                    if (frame.isNotBlank()) { h["Referer"] = frame; runCatching { Uri.parse(frame).let { h["Origin"] = "${it.scheme}://${it.authority}" } } }
+                    probeMedia(u, h, "player")
+                }
             }
         }
         webView.webViewClient = object : WebViewClient() {
@@ -779,7 +862,7 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
                         val kind = when (ext) { "m3u8" -> "HLS"; "mpd" -> "DASH"; else -> ext.uppercase() }
                         val key = s.substringBefore('?')
                         val isNew = seen.add(key)
-                        addFound(FoundVideo(s, kind, page, h, info = kind, protectedDrm = ext == "mpd"))
+                        addFound(FoundVideo(s, kind, page, h, info = kind))
                         if (isNew) {
                             val hdr = HashMap<String, String>()
                             request.requestHeaders?.forEach { (k, v) -> if (!k.equals("Range", true)) hdr[k] = v }
@@ -802,6 +885,11 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
                 if (request.isForMainFrame) kidsRefuse(u)?.let { why ->
                     main.post { blocked++ }
                     main.post { Toast.makeText(context, "👶 Blocked for children: $why", Toast.LENGTH_LONG).show() }
+                    return true
+                }
+                if (request.isForMainFrame && AdBlock.siteOf(u.host) in WebStore.blockedSites.value) {
+                    main.post { blocked++ }
+                    showNote("🚫 ${u.host} is blocked — tap 🚫 beside Settings to unblock it")
                     return true
                 }
                 // The whole page sent to an ad address (click-under tricks): refused even after a click.
@@ -871,7 +959,7 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
                 // A new page: the old page's name is never carried over.
                 title = ""; pageName = ""
                 address = url
-                found.clear()
+                found.clear(); testResults.clear()
                 seen.clear()
                 listOpen = false
                 canBack = view.canGoBack()
@@ -1074,6 +1162,10 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
     }
 
     fun act(v: FoundVideo, what: Int) {
+        if (v.kind == "BLOB") {
+            Toast.makeText(context, "🎞 This video plays only inside the page (blob) — Nova can't grab a direct link to it.", Toast.LENGTH_LONG).show()
+            return
+        }
         if (v.protectedDrm) {
             Toast.makeText(context, "🔒 This video is protected (DRM): it can only play on the website.", Toast.LENGTH_LONG).show()
             return
@@ -1089,6 +1181,7 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
         app.storage.setLinkHeaders(host, app.storage.linkHeaders(host) + headers.filterValues { it.isNotBlank() })
         com.nova.iptv.data.LinkGrab.set(headers)
         val name = v.title.ifBlank { bestName() }.ifBlank { pageUri.host ?: "Video" }.let { if (v.height > 0) "$it (${v.height}p)" else it }
+        if (what in setOf(0, 1, 3, 4)) WebHistory.add(v.url, name, v.page) // every genuine play/cast/download&watch — not a plain ⬇ Download
         when (what) {
             3 -> com.nova.iptv.data.Cast.open(
                 context,
@@ -1258,6 +1351,13 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
                         )
                     }
                     if (kids != "off") Text("👶", fontSize = 15.sp)
+                    if (showPage && WebState.pageUrl.isNotBlank()) SmallButton(if (site() in blockedSites) "✅ Unblock" else "🚫 Block", {
+                        val wasBlocked = site() in blockedSites
+                        WebStore.toggleBlockSite(site())
+                        if (wasBlocked) Toast.makeText(context, "✅ ${site()} unblocked", Toast.LENGTH_SHORT).show()
+                        else { Toast.makeText(context, "🚫 ${site()} blocked", Toast.LENGTH_SHORT).show(); showPage = false; listOpen = false }
+                    })
+                    SmallButton("📜 History", { historyOpen = true })
                     SmallButton("⚙", {
                         if (WebStore.flag("pinSettings")) PinGate.require(hasPin) { settingsOpen = true } else settingsOpen = true
                     })
@@ -1320,7 +1420,27 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
 
         // ---- 🎬 grabbed videos: this page first, then earlier pages (kept until you clear them)
         if (listOpen) {
-            val cur = found.sortedWith(compareBy<FoundVideo> { it.protectedDrm }.thenByDescending { it.height }.thenBy { it.kind != "HLS" })
+            val cur = found.sortedWith(
+                compareBy<FoundVideo> { it.protectedDrm }
+                    .thenBy { testResults[it.key] == false } // failed tests sink to the bottom
+                    .thenByDescending { it.height }
+                    .thenBy { it.kind != "HLS" },
+            )
+            fun testAll() {
+                val targets = cur.filter { it.kind != "BLOB" && !it.protectedDrm }
+                if (targets.isEmpty()) return
+                testing = true
+                CoroutineScope(Dispatchers.IO).launch {
+                    targets.forEach { v ->
+                        val ok = runCatching {
+                            app.http.newCall(okhttp3.Request.Builder().url(v.url).header("Range", "bytes=0-1023").build())
+                                .execute().use { it.isSuccessful || it.code == 206 }
+                        }.getOrDefault(false)
+                        main.post { testResults[v.key] = ok }
+                    }
+                    main.post { testing = false }
+                }
+            }
             val curKeys = cur.map { it.key }.toSet()
             val earlier = grabbed.filter { it.key !in curKeys }.groupBy { it.page }
             val df = remember { java.text.SimpleDateFormat("d MMM HH:mm", java.util.Locale.getDefault()) }
@@ -1341,8 +1461,10 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
                                 Text(v.title.ifBlank { bestName() }.ifBlank { "Video" }, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(
                                     "🕒 " + (if (v.at > 0) df.format(java.util.Date(v.at)) else "now") + " · " +
-                                        (if (v.protectedDrm) "only on the website" else v.info.ifBlank { v.kind }),
-                                    fontSize = 11.sp, color = Color(0xFFAAAAAA), maxLines = 1,
+                                        (if (v.protectedDrm) "only on the website" else v.info.ifBlank { v.kind }) +
+                                        (when (testResults[v.key]) { true -> " · ✓ tested"; false -> " · ✗ did not respond"; null -> "" }),
+                                    fontSize = 11.sp,
+                                    color = if (testResults[v.key] == false) Color(0xFFFF8A80) else Color(0xFFAAAAAA), maxLines = 1,
                                 )
                             }
                         }
@@ -1359,10 +1481,15 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("🎬 Grabbed videos (${cur.size + earlier.values.sumOf { it.size }})", fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                    if (cur.size > 1) SmallButton(if (testing) "🧪 Testing…" else "🧪 Test all", { if (!testing) testAll() })
                     if (grabbed.isNotEmpty() || cur.isNotEmpty()) SmallButton("🗑 Clear all", { clearAsk = true })
                     SmallButton("✕", { listOpen = false })
                 }
                 Text("Kept until you clear them · newest first · tap one → Play / Download & watch / Download", fontSize = 11.sp, color = Color(0xFFAAAAAA))
+                if (cur.size > 1) Text(
+                    "When a page offers several servers/qualities, 🧪 Test all checks which actually respond, so the working ones sort to the top.",
+                    fontSize = 11.sp, color = Color(0xFFAAAAAA),
+                )
                 LazyColumn(Modifier.fillMaxWidth().heightIn(max = 380.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     item {
                         Text("THIS PAGE" + (if (title.isNotBlank()) " · " + title.substringBefore(" » ") else ""), fontSize = 11.sp, color = Color(0xFF2EE66B),
@@ -1657,6 +1784,45 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
                             }
                         }
                         item { WebSettingsContent(page = WebState.pageUrl.takeIf { showPage }, onPick = { settingsOpen = false; restoreListOpen = true }) }
+                    }
+                }
+            }
+        }
+
+        // ---- 📜 played history
+        if (historyOpen) {
+            androidx.compose.ui.window.Dialog(onDismissRequest = { historyOpen = false }) {
+                Box(
+                    Modifier.fillMaxWidth(0.94f).widthIn(max = 700.dp).heightIn(max = 760.dp)
+                        .background(MaterialTheme.colorScheme.background, RoundedCornerShape(14.dp)).padding(6.dp),
+                ) {
+                    LazyColumn(Modifier.fillMaxWidth()) {
+                        item {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(8.dp)) {
+                                Text("📜 History (last ${playHistory.size})", fontWeight = FontWeight.Bold, fontSize = 18.sp, modifier = Modifier.weight(1f))
+                                if (playHistory.isNotEmpty()) SmallButton("🧹 Clear", { WebHistory.clear() })
+                                SmallButton("✕", { historyOpen = false })
+                            }
+                            Text(
+                                "Only what you actually played, cast or saved — never an ad popup.",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 8.dp),
+                            )
+                        }
+                        if (playHistory.isEmpty()) item {
+                            Text("Nothing played yet.", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp))
+                        }
+                        items(playHistory) { p ->
+                            Row(
+                                Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(p.title.ifBlank { p.url }, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(Uri.parse(p.page.ifBlank { p.url }).host.orEmpty(), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
+                                }
+                                SmallButton("▶", { historyOpen = false; LinkActions.play(context, p.url, p.title) })
+                            }
+                        }
                     }
                 }
             }
