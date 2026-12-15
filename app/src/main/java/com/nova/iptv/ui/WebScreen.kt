@@ -253,7 +253,7 @@ private fun clickJs(text: String): String =
     "(function(t){var best=null;document.querySelectorAll('a,button,li,span,div').forEach(function(e){var s=(e.innerText||'').trim();" +
         "if(s===t&&(!best||best.contains(e)))best=e;});if(best){best.scrollIntoView({block:'center'});best.click();}})(" + org.json.JSONObject.quote(text) + ")"
 
-private const val MAX_TABS = 6
+private const val MAX_TABS = 10
 private val SAFE_HOST = Regex("[^A-Za-z0-9.-]")
 private val SAFE_HOST_PORT = Regex("[^A-Za-z0-9.:-]")
 
@@ -313,6 +313,13 @@ private fun blockedHostPage(host: String): WebResourceResponse {
     return WebResourceResponse("text/html", "utf-8", ByteArrayInputStream(html.toByteArray()))
 }
 
+/** Unwraps a Compose/view Context down to the hosting Activity (needed to reach its real window). */
+private tailrec fun android.content.Context.findActivity(): android.app.Activity? = when (this) {
+    is android.app.Activity -> this
+    is android.content.ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
 /** A new browser page (each tab has its own). */
 private fun newWebView(context: android.content.Context): WebView = WebView(context).apply {
     settings.domStorageEnabled = true
@@ -325,12 +332,47 @@ private fun newWebView(context: android.content.Context): WebView = WebView(cont
     settings.useWideViewPort = true
     setBackgroundColor(android.graphics.Color.WHITE)
     addJavascriptInterface(FilterBridge, "NovaFilters")
+    addJavascriptInterface(CopyBridge(context), "NovaCopy")
     runCatching {
         if (androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) {
             androidx.webkit.WebViewCompat.addDocumentStartJavaScript(this, AdBlock.FRAME_JS, setOf("*"))
             androidx.webkit.WebViewCompat.addDocumentStartJavaScript(this, RETRY_JS, setOf("*"))
             androidx.webkit.WebViewCompat.addDocumentStartJavaScript(this, MEDIA_JS, setOf("*"))
+            androidx.webkit.WebViewCompat.addDocumentStartJavaScript(this, COPY_LONGPRESS_JS, setOf("*"))
             WebState.frameScript = true
+        }
+    }
+}
+
+/** Long-press on plain page text copies the word (or current selection) straight to the clipboard —
+ *  skipped on links, since those open as a new background tab instead (see the WebView's long-click
+ *  listener in attach()). */
+private const val COPY_LONGPRESS_JS = "(function(){var sx=0,sy=0,timer=null;" +
+    "function cancel(){if(timer){clearTimeout(timer);timer=null;}}" +
+    "document.addEventListener('touchstart',function(e){var t=e.touches[0];if(!t)return;sx=t.clientX;sy=t.clientY;" +
+    "cancel();timer=setTimeout(function(){timer=null;" +
+    "var el=document.elementFromPoint(sx,sy);if(!el||el.closest('a'))return;" +
+    "var sel=window.getSelection();var text='';" +
+    "if(sel&&sel.toString().trim())text=sel.toString();" +
+    "else{try{var r=document.caretRangeFromPoint(sx,sy);if(r){var node=r.startContainer,off=r.startOffset;" +
+    "if(node.nodeType===3){var s=node.textContent||'';var a=off,b=off;" +
+    "while(a>0&&!/\\s/.test(s[a-1]))a--;while(b<s.length&&!/\\s/.test(s[b]))b++;text=s.slice(a,b).trim();}}}catch(err){}}" +
+    "if(text)try{NovaCopy.copy(text);}catch(err){}" +
+    "},500);},{passive:true,capture:true});" +
+    "['touchmove','touchend','touchcancel'].forEach(function(ev){document.addEventListener(ev,cancel,{passive:true,capture:true});});" +
+    "})()"
+
+/** Puts text on the clipboard for the long-press-to-copy script above. */
+private class CopyBridge(private val context: android.content.Context) {
+    private val main = Handler(Looper.getMainLooper())
+    @android.webkit.JavascriptInterface
+    fun copy(text: String?) {
+        val t = text?.trim().orEmpty()
+        if (t.isEmpty()) return
+        main.post {
+            val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+            cm.setPrimaryClip(android.content.ClipData.newPlainText("Nova", t))
+            Toast.makeText(context, "📋 Copied: " + (if (t.length > 40) t.take(40) + "…" else t), Toast.LENGTH_SHORT).show()
         }
     }
 }
@@ -622,6 +664,7 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
             }
         }
         s.cacheMode = if (WebStore.flag("privateMode")) WebSettings.LOAD_NO_CACHE else WebSettings.LOAD_DEFAULT
+        s.textZoom = WebStore.textZoom
     }
     LaunchedEffect(flags) { WebState.tabs.toList().forEach { applySettings(it) } }
 
@@ -673,6 +716,21 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
             showPage = true; address = url
             wv.loadUrl(url, mapOf("Referer" to referer))
         } else if (url != null) go(url)
+    }
+    /** A long-press on a link opens it as a new tab without leaving the page you're on. */
+    fun openTabBackground(url: String, referer: String?) {
+        while (WebState.tabs.size >= MAX_TABS) {
+            val oldest = WebState.tabs.filter { it !== webView }.minByOrNull { WebState.lastUsed[it] ?: 0L } ?: break
+            closeTab(oldest)
+        }
+        val wv = newWebView(context)
+        applySettings(wv); attachRef(wv)
+        WebState.tabs += wv
+        WebState.opener[wv] = webView
+        WebState.lastUsed[wv] = System.currentTimeMillis()
+        WebState.tabsVersion.value++
+        if (referer != null) wv.loadUrl(url, mapOf("Referer" to referer)) else wv.loadUrl(url)
+        Toast.makeText(context, "🔗 Opened in a new background tab", Toast.LENGTH_SHORT).show()
     }
 
     // ---- clean history (← / →): only pages that stayed on screen are kept.
@@ -1003,6 +1061,10 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
             override fun onReceivedTitle(view: WebView, t: String?) {
                 WebState.titles[view] = t.orEmpty(); WebState.tabsVersion.value++
                 if (current()) title = t.orEmpty()
+                // Every page opened as a tab (not just ones genuinely played/cast/downloaded) goes into
+                // 📜 History by default now; add()/dedupe by url keeps this to one entry per page.
+                val u = view.url
+                if (view in WebState.tabs && u != null && u.startsWith("http")) WebHistory.add(u, t.orEmpty(), u)
             }
 
             override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: android.os.Message): Boolean {
@@ -1060,6 +1122,16 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
 
             override fun onShowCustomView(v: View, callback: CustomViewCallback) { fullView = v; fullCallback = callback }
             override fun onHideCustomView() { fullView = null; fullCallback = null }
+        }
+        // Long-press on a link opens it as a new tab in the background — the page you're on doesn't move.
+        // Long-press on plain text falls through (returns false) to COPY_LONGPRESS_JS above.
+        webView.setOnLongClickListener {
+            val r = webView.hitTestResult
+            val linkUrl = when (r.type) {
+                WebView.HitTestResult.SRC_ANCHOR_TYPE, WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE -> r.extra
+                else -> null
+            }
+            if (linkUrl != null && linkUrl.startsWith("http")) { openTabBackground(linkUrl, webView.url); true } else false
         }
         webView.setDownloadListener { url, _, _, mime, _ ->
             if (!current()) return@setDownloadListener
@@ -1378,6 +1450,18 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
                         else confirmBlock = site()
                     })
                     SmallButton("📜 History", { historyOpen = true })
+                    // Page zoom — scales the page's text size; remembered across all pages until changed again.
+                    var zoomTick by remember { mutableIntStateOf(0) }
+                    fun setZoom(v: Int) {
+                        WebStore.textZoom = v
+                        WebState.tabs.forEach { it.settings.textZoom = WebStore.textZoom }
+                        zoomTick++
+                    }
+                    key(zoomTick) {
+                        SmallButton("－", { setZoom(WebStore.textZoom - 10) })
+                        Text("${WebStore.textZoom}%", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        SmallButton("＋", { setZoom(WebStore.textZoom + 10) })
+                    }
                     SmallButton("⚙", {
                         if (WebStore.flag("pinSettings")) PinGate.require(hasPin) { settingsOpen = true } else settingsOpen = true
                     })
@@ -1917,10 +2001,34 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
             }
         }
 
-        // ---- a video shown full screen by the page itself
-        fullView?.let { v ->
-            AndroidView(factory = { FrameLayout(it).apply { setBackgroundColor(android.graphics.Color.BLACK); (v.parent as? ViewGroup)?.removeView(v); addView(v) } },
-                modifier = Modifier.fillMaxSize())
+        // ---- a video shown full screen by the page itself: placed directly on the Activity's own window
+        // (not inside Nova's own Compose layout, which is padded below the top bar and inside the safe-
+        // drawing area) so it truly covers the whole physical screen, with the system bars hidden too.
+        DisposableEffect(fullView) {
+            val v = fullView
+            val activity = context.findActivity()
+            val decor = activity?.window?.decorView as? ViewGroup
+            if (v != null && activity != null && decor != null) {
+                val wrapper = FrameLayout(context).apply {
+                    setBackgroundColor(android.graphics.Color.BLACK)
+                    (v.parent as? ViewGroup)?.removeView(v)
+                    addView(v, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+                }
+                decor.addView(wrapper, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+                val win = activity.window
+                androidx.core.view.WindowCompat.setDecorFitsSystemWindows(win, false)
+                androidx.core.view.WindowInsetsControllerCompat(win, win.decorView).apply {
+                    hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+                    systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                }
+                onDispose {
+                    decor.removeView(wrapper)
+                    androidx.core.view.WindowCompat.setDecorFitsSystemWindows(win, true)
+                    androidx.core.view.WindowInsetsControllerCompat(win, win.decorView).show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+                }
+            } else {
+                onDispose { }
+            }
         }
     }
 }

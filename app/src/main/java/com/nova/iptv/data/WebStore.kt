@@ -106,6 +106,11 @@ object WebStore {
         get() = prefs.getString("last_url", "") ?: ""
         set(v) = prefs.edit().putString("last_url", v).apply()
 
+    /** Page text zoom, 50–200 (100 = normal size). The ± buttons beside ⚙ change this. */
+    var textZoom: Int
+        get() = prefs.getInt("text_zoom", 100)
+        set(v) = prefs.edit().putInt("text_zoom", v.coerceIn(50, 200)).apply()
+
     val treeUri: Uri? get() = prefs.getString("tree", null)?.let { runCatching { Uri.parse(it) }.getOrNull() }
 
     fun init(context: Context) {
