@@ -1507,7 +1507,7 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
                     itemsIndexed(cur) { _, v -> row(v) }
                     earlier.forEach { (page, vids) ->
                         item {
-                            FocusBox(onClick = { listOpen = false; go(page) }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                            FocusBox(onClick = { go(page); main.postDelayed({ listOpen = false }, 1000) }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
                                 Text("EARLIER · " + vids.first().title.ifBlank { "Video" } + " · " + (Uri.parse(page).host ?: "") + "  ›",
                                     fontSize = 11.sp, color = Color(0xFF2EE66B), fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp))
@@ -1556,7 +1556,9 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
                     Text("[${v.quality}] " + v.title.ifBlank { bestName() }.ifBlank { "Video" }, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                     Text((v.info.ifBlank { v.kind }) + " · from " + (Uri.parse(v.page).host ?: ""), fontSize = 11.sp, color = Color(0xFFAAAAAA))
                     listOf("▶  Play now", "⬇▶  Download & watch", "⬇  Download only", "📤  Send to a device…", "⬇📺  Download here & stream to TV").forEachIndexed { i, label ->
-                        FocusBox(onClick = { choose = null; listOpen = false; act(v, i) }, modifier = Modifier.fillMaxWidth()) {
+                        // The action starts right away; the popup itself stays up 1 s longer so a straggling
+                        // touch/click from this same tap still lands on it, never on the page underneath.
+                        FocusBox(onClick = { act(v, i); main.postDelayed({ choose = null; listOpen = false }, 1000) }, modifier = Modifier.fillMaxWidth()) {
                             Text(label, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp))
                         }
                     }
@@ -1732,10 +1734,9 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
                     }
                     Text("Refuses itself in $left s if you don't answer", fontSize = 11.sp, color = Color(0xFF999999))
                     FocusBox(onClick = {
-                        confirmBlock = null
                         AdBlock.block(h, site())
                         Toast.makeText(context, "🚫 $h blocked", Toast.LENGTH_SHORT).show()
-                        showPage = false; listOpen = false
+                        main.postDelayed({ confirmBlock = null; showPage = false; listOpen = false }, 1000)
                     }, modifier = Modifier.fillMaxWidth().background(Color(0xFF5A2230), RoundedCornerShape(10.dp)).border(1.dp, Color(0xFFFF8A80), RoundedCornerShape(10.dp))) {
                         Text("🚫  Accept — block it", fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp))
                     }
@@ -1864,7 +1865,7 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
                                     Text(p.title.ifBlank { p.url }, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text(Uri.parse(p.page.ifBlank { p.url }).host.orEmpty(), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
                                 }
-                                SmallButton("▶", { historyOpen = false; LinkActions.play(context, p.url, p.title) })
+                                SmallButton("▶", { LinkActions.play(context, p.url, p.title); main.postDelayed({ historyOpen = false }, 1000) })
                             }
                         }
                     }
