@@ -1379,8 +1379,40 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
                 // The web page only takes its own space (it is not shown at all on the bookmarks page).
                 if (showPage) Row(Modifier.fillMaxSize()) {
                     key(webView) {
+                        // A real, opaque-to-input Android View sits directly on top of the WebView — in the
+                        // SAME view hierarchy, not just Compose — and is shown exactly while any panel/popup
+                        // above the page is open. Being a genuine sibling View placed after the WebView, it is
+                        // hit-tested and gets both touch AND focus/D-pad clicks first, so NOTHING from a tap on
+                        // a panel/popup (touch, mouse, or a remote's click-by-cursor) can ever reach the page
+                        // underneath, regardless of timing — stronger than the touch-listener-only approach.
+                        val blockerHolder = remember { arrayOfNulls<View>(1) }
                         AndroidView(
-                            factory = { webView.also { (it.parent as? ViewGroup)?.removeView(it) } },
+                            factory = { ctx ->
+                                FrameLayout(ctx).apply {
+                                    addView(
+                                        webView.also { (it.parent as? ViewGroup)?.removeView(it) },
+                                        FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
+                                    )
+                                    val blocker = View(ctx).apply {
+                                        isClickable = true
+                                        isFocusable = true
+                                        isFocusableInTouchMode = true
+                                        visibility = View.GONE
+                                        setOnTouchListener { _, _ -> true }
+                                    }
+                                    addView(blocker, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+                                    blockerHolder[0] = blocker
+                                }
+                            },
+                            update = {
+                                val blocker = blockerHolder[0] ?: return@AndroidView
+                                if (overlayOpen) {
+                                    blocker.visibility = View.VISIBLE
+                                    blocker.requestFocus()
+                                } else {
+                                    blocker.visibility = View.GONE
+                                }
+                            },
                             modifier = Modifier.weight(1f).fillMaxSize().clipToBounds(),
                         )
                     }
@@ -1482,7 +1514,7 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
             }
             Column(
                 Modifier.align(Alignment.BottomCenter).blockTaps().fillMaxWidth().widthIn(max = 720.dp)
-                    .background(Color(0xF815191F), RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
+                    .background(Color(0xFF15191F), RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
                     .border(2.dp, Color(0xFF2EE66B), RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
                     .padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
