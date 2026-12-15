@@ -69,12 +69,6 @@ object WebStore {
     }
     /** Sites where blocking is off ("example.com"). */
     val allowSites = MutableStateFlow<Set<String>>(emptySet())
-    /** 🚫 Sites refused outright ("example.com") — you blocked them yourself; different from ad/filter-list blocking. */
-    val blockedSites = MutableStateFlow<Set<String>>(emptySet())
-    fun toggleBlockSite(site: String) {
-        blockedSites.value = if (site in blockedSites.value) blockedSites.value - site else blockedSites.value + site
-        save()
-    }
     /** A browser file from an earlier installation could be restored (ask the person once). */
     val restoreOffer = MutableStateFlow(false)
     /** A web address to open in the Web tab (from "Open with", Share or the welcome screen). */
@@ -90,7 +84,7 @@ object WebStore {
     /** ↺ Reset: Nova's defaults; [all] also clears bookmarks, own filter lists and own rules. */
     fun reset(all: Boolean) {
         adLevel.value = "maximum"; kidsMode.value = "adult"; flags.value = LinkedHashMap(FLAG_DEFAULTS)
-        findVideos.value = true; startPage.value = "bookmarks"; allowSites.value = emptySet(); hideOffSites.value = emptySet(); blockedSites.value = emptySet()
+        findVideos.value = true; startPage.value = "bookmarks"; allowSites.value = emptySet(); hideOffSites.value = emptySet()
         newTab.value = "ask"; smartPlay.value = "ask"; badHosts.clear()
         if (all) bookmarks.value = emptyList()
         runCatching { FilterLists.reset(all) }
@@ -139,7 +133,6 @@ object WebStore {
         startPage.value = prefs.getString("start_page", "bookmarks") ?: "bookmarks"
         allowSites.value = prefs.getStringSet("allow_sites", emptySet())?.toSet() ?: emptySet()
         hideOffSites.value = prefs.getStringSet("hide_off_sites", emptySet())?.toSet() ?: emptySet()
-        blockedSites.value = prefs.getStringSet("blocked_sites", emptySet())?.toSet() ?: emptySet()
         newTab.value = prefs.getString("new_tab", "ask") ?: "ask"
         smartPlay.value = prefs.getString("smart_play", "ask") ?: "ask"
     }
@@ -152,7 +145,6 @@ object WebStore {
             .putString("start_page", startPage.value)
             .putStringSet("allow_sites", allowSites.value)
             .putStringSet("hide_off_sites", hideOffSites.value)
-            .putStringSet("blocked_sites", blockedSites.value)
             .putString("kids_mode", kidsMode.value)
             .putString("new_tab", newTab.value)
             .putString("smart_play", smartPlay.value)
@@ -208,7 +200,7 @@ object WebStore {
         .put("startPage", startPage.value)
         .put("allowSites", JSONArray(allowSites.value.toList()))
         .put("hideOffSites", JSONArray(hideOffSites.value.toList()))
-        .put("blockedSites", JSONArray(blockedSites.value.toList()))
+        .put("blockedSites", JSONArray(AdBlock.mine.value.map { it.host })) // merged into "⛔ My blocked addresses" (AdBlock.mine)
         .put("kidsMode", kidsMode.value)
         .put("newTab", newTab.value)
         .put("smartPlay", smartPlay.value)
@@ -232,7 +224,8 @@ object WebStore {
         val s = o.optJSONArray("allowSites") ?: JSONArray()
         allowSites.value = (0 until s.length()).map { s.getString(it) }.toSet()
         hideOffSites.value = o.optJSONArray("hideOffSites")?.let { h -> (0 until h.length()).map { h.getString(it) }.toSet() } ?: emptySet()
-        blockedSites.value = o.optJSONArray("blockedSites")?.let { h -> (0 until h.length()).map { h.getString(it) }.toSet() } ?: emptySet()
+        // Merged into "⛔ My blocked addresses" (AdBlock.mine) — restored there, not kept as a separate list.
+        o.optJSONArray("blockedSites")?.let { h -> (0 until h.length()).forEach { AdBlock.block(h.getString(it), "restored backup") } }
         runCatching { FilterLists.fromJson(o.optJSONObject("filters")) }
         restoreOffer.value = false
         prefs.edit().putBoolean("offer_done", true).apply()

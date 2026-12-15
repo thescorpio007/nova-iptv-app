@@ -141,6 +141,15 @@ object AdBlock {
         started = true
         prefs = context.getSharedPreferences("nova_adblock_mine", Context.MODE_PRIVATE)
         loadMine()
+        // One-time merge: addresses blocked with the old, separate 🚫 Block button (now the same list as ⛔ My blocked addresses).
+        runCatching {
+            val webPrefs = context.getSharedPreferences("web", Context.MODE_PRIVATE)
+            val old = webPrefs.getStringSet("blocked_sites", null)
+            if (old != null) {
+                old.forEach { block(it, "merged") }
+                webPrefs.edit().remove("blocked_sites").apply()
+            }
+        }
         dir = context.filesDir
         client = http
         val file = File(dir, "adblock-hosts.txt")

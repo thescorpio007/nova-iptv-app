@@ -71,6 +71,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nova.iptv.NovaApp
 import com.nova.iptv.data.AdBlock
+import com.nova.iptv.data.DnsFilter
 import com.nova.iptv.data.WebStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -412,7 +413,8 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
     val kids by WebStore.kidsMode.collectAsStateWithLifecycle()
     val flags by WebStore.flags.collectAsStateWithLifecycle()
     val allow by WebStore.allowSites.collectAsStateWithLifecycle()
-    val blockedSites by WebStore.blockedSites.collectAsStateWithLifecycle()
+    val myBlocked by AdBlock.mine.collectAsStateWithLifecycle()
+    var confirmBlock by remember { mutableStateOf<String?>(null) }
     val offer by WebStore.restoreOffer.collectAsStateWithLifecycle()
     remember { WebHistory.init(context); true }
     val playHistory by WebHistory.list.collectAsStateWithLifecycle()
@@ -551,8 +553,8 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
             Toast.makeText(context, "👶 Blocked for children: $why", Toast.LENGTH_LONG).show()
             return
         }
-        if (AdBlock.siteOf(Uri.parse(url).host) in WebStore.blockedSites.value) {
-            Toast.makeText(context, "🚫 This address is blocked — tap 🚫 beside Settings to unblock it", Toast.LENGTH_LONG).show()
+        if (AdBlock.isMine(Uri.parse(url).host)) {
+            Toast.makeText(context, "🚫 This address is blocked — Web ⚙ › My blocked addresses to restore it", Toast.LENGTH_LONG).show()
             return
         }
         showPage = true
@@ -830,7 +832,7 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
                 val cur = current()
                 if (!request.isForMainFrame) {
                     if (WebStore.kidsMode.value != "off" && AdBlock.isAdult(host, u.toString())) { if (cur) main.post { blocked++ }; return empty() }
-                    if (AdBlock.siteOf(host) != site() && (AdBlock.isAd(host, level()) || (level() != "off" && com.nova.iptv.data.FilterLists.blocks(host)))) { if (cur) main.post { blocked++ }; return empty() }
+                    if (AdBlock.siteOf(host) != site() && (DnsFilter.isBlocked(host) || AdBlock.isAd(host, level()) || (level() != "off" && com.nova.iptv.data.FilterLists.blocks(host)))) { if (cur) main.post { blocked++ }; return empty() }
                     val isDoc = request.requestHeaders?.get("Accept")?.contains("text/html") == true
                     // ▶ Smart play: a player from another site loaded just after you tapped one of the page's buttons.
                     val tapped = cur && isDoc && WebStore.smartPlay.value != "off" && view !in WebState.playerTabs &&
@@ -887,16 +889,16 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
                     main.post { Toast.makeText(context, "👶 Blocked for children: $why", Toast.LENGTH_LONG).show() }
                     return true
                 }
-                if (request.isForMainFrame && AdBlock.siteOf(u.host) in WebStore.blockedSites.value) {
+                if (request.isForMainFrame && AdBlock.isMine(u.host)) {
                     main.post { blocked++ }
-                    showNote("🚫 ${u.host} is blocked — tap 🚫 beside Settings to unblock it")
+                    showNote("🚫 ${u.host} is blocked — Web ⚙ › My blocked addresses to restore it")
                     return true
                 }
                 // The whole page sent to an ad address (click-under tricks): refused even after a click.
                 val asked = AdBlock.siteOf(u.host).let { it == WebState.userNavSite || it == WebState.allowOnce } &&
                     System.currentTimeMillis() - WebState.userNavAt < 15_000
                 if (request.isForMainFrame && !asked && level() != "off" && AdBlock.siteOf(u.host) != site() &&
-                    (AdBlock.isAd(u.host, level()) || com.nova.iptv.data.FilterLists.blocks(u.host))
+                    (DnsFilter.isBlocked(u.host) || AdBlock.isAd(u.host, level()) || com.nova.iptv.data.FilterLists.blocks(u.host))
                 ) {
                     main.post { blocked++ }
                     showNote("🚫 Ad page blocked: ${u.host}")
@@ -1351,11 +1353,9 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
                         )
                     }
                     if (kids != "off") Text("👶", fontSize = 15.sp)
-                    if (showPage && WebState.pageUrl.isNotBlank()) SmallButton(if (site() in blockedSites) "✅ Unblock" else "🚫 Block", {
-                        val wasBlocked = site() in blockedSites
-                        WebStore.toggleBlockSite(site())
-                        if (wasBlocked) Toast.makeText(context, "✅ ${site()} unblocked", Toast.LENGTH_SHORT).show()
-                        else { Toast.makeText(context, "🚫 ${site()} blocked", Toast.LENGTH_SHORT).show(); showPage = false; listOpen = false }
+                    if (showPage && WebState.pageUrl.isNotBlank()) SmallButton(if (myBlocked.any { it.host == site() }) "✅ Unblock" else "🚫 Block", {
+                        if (myBlocked.any { it.host == site() }) { AdBlock.restore(site()); Toast.makeText(context, "✅ ${site()} unblocked", Toast.LENGTH_SHORT).show() }
+                        else confirmBlock = site()
                     })
                     SmallButton("📜 History", { historyOpen = true })
                     SmallButton("⚙", {
@@ -1702,6 +1702,42 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
             }
         }
 
+        // ---- 🚫 Block this address? — Accept / Refuse, default Refuse after 10 s
+        confirmBlock?.let { h ->
+            var left by remember(h) { mutableIntStateOf(10) }
+            LaunchedEffect(h) {
+                while (left > 0) { kotlinx.coroutines.delay(1000); left-- }
+                if (confirmBlock == h) confirmBlock = null
+            }
+            androidx.compose.ui.window.Dialog(onDismissRequest = { confirmBlock = null }) {
+                Column(
+                    Modifier.background(MaterialTheme.colorScheme.surface, RoundedCornerShape(14.dp))
+                        .border(2.dp, Color(0xFFFF8A80), RoundedCornerShape(14.dp)).padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text("Block this address?", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    Text(h, fontSize = 13.sp, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, color = Color(0xFFFFB74D))
+                    Text("Every page on $h will be blocked everywhere (Web ⚙ › My blocked addresses to restore it later).",
+                        fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Box(Modifier.fillMaxWidth().background(Color(0xFF262B33), RoundedCornerShape(3.dp))) {
+                        Box(Modifier.fillMaxWidth(left / 10f).heightIn(min = 5.dp).background(Color(0xFFFF8A80), RoundedCornerShape(3.dp)))
+                    }
+                    Text("Refuses itself in $left s if you don't answer", fontSize = 11.sp, color = Color(0xFF999999))
+                    FocusBox(onClick = {
+                        confirmBlock = null
+                        AdBlock.block(h, site())
+                        Toast.makeText(context, "🚫 $h blocked", Toast.LENGTH_SHORT).show()
+                        showPage = false; listOpen = false
+                    }, modifier = Modifier.fillMaxWidth().background(Color(0xFF5A2230), RoundedCornerShape(10.dp)).border(1.dp, Color(0xFFFF8A80), RoundedCornerShape(10.dp))) {
+                        Text("🚫  Accept — block it", fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp))
+                    }
+                    FocusBox(onClick = { confirmBlock = null }, modifier = Modifier.fillMaxWidth().background(Color(0xFF2EE66B), RoundedCornerShape(10.dp))) {
+                        Text("✕  Refuse — don't block", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFF00210B), modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp))
+                    }
+                }
+            }
+        }
+
         // ---- long-press ←: this tab's history
         if (histOpen) {
             val h = WebState.histOf(webView)
@@ -1883,6 +1919,69 @@ private fun StartPage(
 
 private val BM_DATE = java.text.SimpleDateFormat("d MMM yyyy · HH:mm:ss", java.util.Locale.ENGLISH)
 
+/**
+ * Web ⚙ › 2. DNS filter: an extra, always-current ad/tracker check run first, before Nova's own bundled
+ * filter lists — a free public DNS service's own list, picked from 12 known ones, with a small ✎ to tweak it.
+ */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun DnsFilterContent() {
+    val on by DnsFilter.enabled.collectAsStateWithLifecycle()
+    val providerId by DnsFilter.providerId.collectAsStateWithLifecycle()
+    val customHost by DnsFilter.customHost.collectAsStateWithLifecycle()
+    val customPath by DnsFilter.customPath.collectAsStateWithLifecycle()
+    FocusBox(onClick = { DnsFilter.setEnabled(!on) }, modifier = Modifier.fillMaxWidth()) {
+        Row(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("DNS filter — checked first, before the ad & pop-up lists below", fontSize = 13.sp, modifier = Modifier.weight(1f))
+            Text(if (on) "● On" else "○ Off", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = if (on) Color(0xFF2EE66B) else Color(0xFF999999))
+        }
+    }
+    Text(
+        "Asks a chosen free DNS service that blocks ads / trackers about each new address, before Nova's own filter lists run below. " +
+            "That service updates its own list continuously, so this can catch a brand-new ad domain before Nova's bundled lists do. Limited to the Web feature.",
+        fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    if (!on) return
+    var open by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf(false) }
+    var editHost by remember { mutableStateOf("") }
+    var editPath by remember { mutableStateOf("") }
+    FocusBox(onClick = { open = !open }, modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
+        Row(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Provider: ${DnsFilter.currentProvider().name}" + if (customHost != null) " (edited)" else "", fontSize = 13.sp, modifier = Modifier.weight(1f))
+            Text(if (open) "▲" else "▼", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+    if (!open) return
+    Column(Modifier.fillMaxWidth().background(Color(0x14FFFFFF), RoundedCornerShape(12.dp)).padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        DnsFilter.BUILT_IN_PROVIDERS.forEach { p ->
+            val selected = providerId == p.id
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                FocusBox(onClick = { DnsFilter.setProvider(p.id); editing = false }, modifier = Modifier.weight(1f)) {
+                    Text((if (selected) "● " else "○ ") + p.name, fontSize = 13.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
+                }
+                if (selected) SmallButton("✎", { editing = !editing; editHost = customHost ?: p.host; editPath = customPath ?: p.path })
+            }
+        }
+        if (editing) {
+            Text("Tweak the selected provider's address a little (leave as shown to keep Nova's own default).",
+                fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TvTextField(editHost, { editHost = it.trim() }, singleLine = true, label = { Text("address") }, modifier = Modifier.weight(1f))
+                TvTextField(editPath, { editPath = it.trim() }, singleLine = true, label = { Text("path") }, modifier = Modifier.weight(1f))
+            }
+            androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SmallButton("✓ Save", { DnsFilter.setCustomAddress(editHost, editPath); editing = false })
+                SmallButton("↺ Use Nova's default", { DnsFilter.setCustomAddress(null, null); editing = false })
+            }
+        }
+        Text("Using: ${DnsFilter.currentHost()}/${DnsFilter.currentPath()}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Nova checks its bundled provider addresses are the current ones each time it starts, so an app update always has the right address for each.",
+            fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
 /** Web ⚙ › 🛡 My blocked addresses: what I blocked with ⛔ (or Nova learned) — restore one or all, add one, 🧠 learning. */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
@@ -1895,7 +1994,7 @@ private fun MyBlockedContent() {
     val df = remember { java.text.SimpleDateFormat("d MMM · HH:mm", java.util.Locale.ENGLISH) }
     FocusBox(onClick = { open = !open }, modifier = Modifier.fillMaxWidth()) {
         Row(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("⛔ My blocked addresses", fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Text("3.2 ⛔ My blocked addresses", fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             Text("${mine.size} · ${mine.sumOf { it.count }} stopped  " + if (open) "▲" else "▼", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
@@ -2064,14 +2163,18 @@ fun WebSettingsContent(page: String? = null, onPick: (() -> Unit)? = null) {
     if (qrOpen) ReceiveBookmarksQrDialog { qrOpen = false }
     val nf = remember { java.text.NumberFormat.getIntegerInstance() }
     Column(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        SectionTitleWeb("📲 SHARE BOOKMARKS (HOME WI-FI)")
+        SectionTitleWeb("1. 📲 SHARE BOOKMARKS (HOME WI-FI)")
         androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             SmallButton("📲 Send bookmarks to another Nova", { sendOpen = true })
             SmallButton("📷 Receive bookmarks (QR)", { qrOpen = true })
         }
         Text("Between your devices on the same Wi-Fi. The receiving device asks before adding; nothing is removed.",
             fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        SectionTitleWeb("ADS & POP-UPS")
+
+        SectionTitleWeb("2. 🌐 DNS FILTER")
+        DnsFilterContent()
+
+        SectionTitleWeb("3. ADS & POP-UPS")
         androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf("off" to "Off", "normal" to "Normal", "strong" to "Strong", "maximum" to "Maximum").forEach { (k, l) ->
                 Chip(l, adLevel == k, { WebStore.setAdLevel(k); AdBlock.ensure(k, kids) })
@@ -2091,7 +2194,7 @@ fun WebSettingsContent(page: String? = null, onPick: (() -> Unit)? = null) {
         val flHide by com.nova.iptv.data.FilterLists.hideCount.collectAsStateWithLifecycle()
         FocusBox(onClick = { listsOpen = !listsOpen }, modifier = Modifier.fillMaxWidth()) {
             Row(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("🛡 Filter lists", fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Text("3.1 🛡 Filter lists", fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 Text("${nf.format(flTotal + flHide)} rules  " + if (listsOpen) "▲" else "▼", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
@@ -2103,7 +2206,7 @@ fun WebSettingsContent(page: String? = null, onPick: (() -> Unit)? = null) {
         SwitchRow("Block downloads started by the site (files, APKs)", "siteDownloads", flags)
         SwitchRow("Show a short message when something is blocked", "blockMsg", flags)
 
-        SectionTitleWeb("👶 KIDS PROTECTION")
+        SectionTitleWeb("4. 👶 KIDS PROTECTION")
         androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf("off" to "Off", "adult" to "Block adult & gambling sites", "bookmarks" to "Only my bookmarks").forEach { (k, l) ->
                 Chip(l, kids == k, { WebStore.setKidsMode(k); AdBlock.ensure(adLevel, k) })
@@ -2118,7 +2221,7 @@ fun WebSettingsContent(page: String? = null, onPick: (() -> Unit)? = null) {
         SwitchRow("🔒 PIN to change these settings / bookmarks", "pinSettings", flags)
         SwitchRow("Hide the address bar for children (bookmarks only)", "hideAddress", flags)
 
-        SectionTitleWeb("PRIVACY & SAFETY")
+        SectionTitleWeb("5. PRIVACY & SAFETY")
         SwitchRow("Safe browsing (warning on dangerous sites)", "safeBrowsing", flags)
         SwitchRow("Camera / microphone / location — always refuse", "denyPerms", flags)
         SwitchRow("Cookies", "cookies", flags)
@@ -2126,7 +2229,7 @@ fun WebSettingsContent(page: String? = null, onPick: (() -> Unit)? = null) {
         SwitchRow("JavaScript (off = safest, many video players stop)", "javascript", flags)
         SwitchRow("Block images (faster)", "blockImages", flags)
 
-        SectionTitleWeb("PAGE & TABS")
+        SectionTitleWeb("6. PAGE & TABS")
         val newTab by WebStore.newTab.collectAsStateWithLifecycle()
         Text("Links that open a new tab", fontWeight = FontWeight.Medium, fontSize = 13.sp)
         androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -2144,7 +2247,7 @@ fun WebSettingsContent(page: String? = null, onPick: (() -> Unit)? = null) {
         Text("When you tap a page's server / player button, Nova checks the player's address (2–3 s) and opens it alone in a clean " +
             "player tab — no page scripts, no refresh needed — then offers ▶ Play in Nova / ⬇ Download. Back returns to the page.",
             fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        SectionTitleWeb("PAGE & VIDEOS")
+        SectionTitleWeb("7. PAGE & VIDEOS")
         SmallButton("🌐 Make Nova my default browser", {
             val opened = runCatching {
                 if (Build.VERSION.SDK_INT >= 29) {

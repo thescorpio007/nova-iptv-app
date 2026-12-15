@@ -39,11 +39,18 @@ private class BarInfo(
     val label: String?,
 )
 
-private fun Modifier.scrollBar(info: () -> BarInfo, scrolling: () -> Boolean, scrollTo: (Float) -> Unit, left: Boolean = false): Modifier = composed {
+private fun Modifier.scrollBar(
+    info: () -> BarInfo,
+    scrolling: () -> Boolean,
+    scrollTo: (Float) -> Unit,
+    nudge: (up: Boolean) -> Unit,
+    left: Boolean = false,
+): Modifier = composed {
     var dragging by remember { mutableStateOf(false) }
     val measurer = rememberTextMeasurer()
     val track = Color(0x55000000)
     val thumb = Color(0xFF9FC3FF)
+    val arrow = Color(0xFFD7E6FF)
     this
         .drawWithContent {
             drawContent()
@@ -57,6 +64,11 @@ private fun Modifier.scrollBar(info: () -> BarInfo, scrolling: () -> Boolean, sc
             val th = (h * i.visible).coerceAtLeast(28.dp.toPx())
             val ty = pad + (h - th) * i.position.coerceIn(0f, 1f)
             drawRoundRect(thumb, Offset(x, ty), Size(w, th), CornerRadius(w / 2))
+            // An extra jump arrow right at the top and right at the bottom of the visible window, on top of the bar itself.
+            val upG = measurer.measure("▲", TextStyle(color = arrow, fontSize = 11.sp))
+            drawText(upG, topLeft = Offset(x + w / 2 - upG.size.width / 2f, pad + 9.dp.toPx() - upG.size.height / 2f))
+            val dnG = measurer.measure("▼", TextStyle(color = arrow, fontSize = 11.sp))
+            drawText(dnG, topLeft = Offset(x + w / 2 - dnG.size.width / 2f, pad + h - 9.dp.toPx() - dnG.size.height / 2f))
             val label = i.label
             if (label != null && (dragging || scrolling())) {
                 val text = measurer.measure(label, TextStyle(color = Color.White, fontSize = 12.sp))
@@ -74,6 +86,12 @@ private fun Modifier.scrollBar(info: () -> BarInfo, scrolling: () -> Boolean, sc
                 // Only the bar's own strip on the right; the rest of the list scrolls as usual.
                 val inStrip = if (left) down.position.x <= 26.dp.toPx() else down.position.x >= size.width - 26.dp.toPx()
                 if (!inStrip || info().visible >= 0.999f) return@awaitEachGesture
+                val pad = 4.dp.toPx()
+                val arrowZone = 22.dp.toPx()
+                val y = down.position.y
+                // Top / bottom arrow zones: one tap nudges a page up / down; the rest of the strip still drags to a spot.
+                if (y <= pad + arrowZone) { down.consume(); nudge(true); return@awaitEachGesture }
+                if (y >= size.height - pad - arrowZone) { down.consume(); nudge(false); return@awaitEachGesture }
                 down.consume()
                 dragging = true
                 scrollTo(down.position.y / size.height)
@@ -106,6 +124,12 @@ fun Modifier.scrollBar(state: LazyListState): Modifier = composed {
             val target = (f.coerceIn(0f, 1f) * (li.totalItemsCount - li.visibleItemsInfo.size + 1)).toInt()
             scope.launch { state.scrollToItem(target.coerceIn(0, (li.totalItemsCount - 1).coerceAtLeast(0))) }
         },
+        nudge = { up ->
+            val li = state.layoutInfo
+            val vis = li.visibleItemsInfo.size.coerceAtLeast(1)
+            val target = (state.firstVisibleItemIndex + if (up) -vis else vis).coerceIn(0, (li.totalItemsCount - 1).coerceAtLeast(0))
+            scope.launch { state.animateScrollToItem(target) }
+        },
     )
 }
 
@@ -129,6 +153,12 @@ fun Modifier.scrollBar(state: LazyGridState): Modifier = composed {
             val target = (f.coerceIn(0f, 1f) * (li.totalItemsCount - li.visibleItemsInfo.size + 1)).toInt()
             scope.launch { state.scrollToItem(target.coerceIn(0, (li.totalItemsCount - 1).coerceAtLeast(0))) }
         },
+        nudge = { up ->
+            val li = state.layoutInfo
+            val vis = li.visibleItemsInfo.size.coerceAtLeast(1)
+            val target = (state.firstVisibleItemIndex + if (up) -vis else vis).coerceIn(0, (li.totalItemsCount - 1).coerceAtLeast(0))
+            scope.launch { state.animateScrollToItem(target) }
+        },
     )
 }
 
@@ -143,6 +173,7 @@ fun Modifier.scrollBar(state: ScrollState): Modifier = composed {
         },
         scrolling = { state.isScrollInProgress },
         scrollTo = { f -> scope.launch { state.scrollTo((f.coerceIn(0f, 1f) * state.maxValue).toInt()) } },
+        nudge = { up -> scope.launch { state.animateScrollTo((state.value + if (up) -state.viewportSize else state.viewportSize).coerceIn(0, state.maxValue)) } },
     )
 }
 
@@ -158,6 +189,7 @@ fun Modifier.scrollBarLeft(state: ScrollState): Modifier = composed {
         },
         scrolling = { state.isScrollInProgress },
         scrollTo = { f -> scope.launch { state.scrollTo((f.coerceIn(0f, 1f) * state.maxValue).toInt()) } },
+        nudge = { up -> scope.launch { state.animateScrollTo((state.value + if (up) -state.viewportSize else state.viewportSize).coerceIn(0, state.maxValue)) } },
         left = true,
     )
 }
