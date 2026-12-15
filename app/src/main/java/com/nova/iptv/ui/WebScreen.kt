@@ -1097,6 +1097,14 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
         if (listOpen) { webView.clearFocus(); webView.isFocusable = false; webView.isFocusableInTouchMode = false }
         onDispose { webView.isFocusable = true; webView.isFocusableInTouchMode = true }
     }
+    // A tap/click on any panel or popup above the page must never also reach the page underneath. The
+    // Compose-side blockTaps() above only consumes the event inside Compose's own system; it can't stop
+    // the WebView — a separate embedded Android view — from independently receiving the very same touch
+    // or mouse click. So the WebView gets a real touch guard too, swallowing every touch while anything
+    // is open over it (covers touch, mouse and remote alike, not just D-pad focus like the block above).
+    val overlayOpen = listOpen || settingsOpen || tabsOpen || fullView != null || historyOpen || clearAsk ||
+        choose != null || confirmBlock != null || askTab != null
+    androidx.compose.runtime.SideEffect { webView.setOnTouchListener { _, _ -> overlayOpen } }
     val canBackClean = remember(histVersion, webView, showPage) { histCanBack() || (!showPage && WebState.pageUrl.isNotBlank()) }
     BackHandler(enabled = fullView == null && !listOpen && !settingsOpen && canBackClean) { goBackClean() }
     // A tab opened from another one: Back at its first page closes it and returns to the tab it came from.
