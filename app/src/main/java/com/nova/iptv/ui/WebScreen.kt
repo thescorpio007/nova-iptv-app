@@ -1102,8 +1102,20 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
     // the WebView — a separate embedded Android view — from independently receiving the very same touch
     // or mouse click. So the WebView gets a real touch guard too, swallowing every touch while anything
     // is open over it (covers touch, mouse and remote alike, not just D-pad focus like the block above).
-    val overlayOpen = listOpen || settingsOpen || tabsOpen || fullView != null || historyOpen || clearAsk ||
+    val overlayOpenRaw = listOpen || settingsOpen || tabsOpen || fullView != null || historyOpen || clearAsk ||
         choose != null || confirmBlock != null || askTab != null
+    // overlayOpen itself goes true the instant anything opens, but — whatever closes it — it stays true
+    // for one more second after everything above goes false. A trailing/ghost click right as a panel or
+    // popup closes still lands on the blocker, never on the page, no matter which action closed it.
+    var overlayOpen by remember { mutableStateOf(overlayOpenRaw) }
+    androidx.compose.runtime.LaunchedEffect(overlayOpenRaw) {
+        if (overlayOpenRaw) {
+            overlayOpen = true
+        } else {
+            kotlinx.coroutines.delay(1000)
+            overlayOpen = false
+        }
+    }
     androidx.compose.runtime.SideEffect { webView.setOnTouchListener { _, _ -> overlayOpen } }
     val canBackClean = remember(histVersion, webView, showPage) { histCanBack() || (!showPage && WebState.pageUrl.isNotBlank()) }
     BackHandler(enabled = fullView == null && !listOpen && !settingsOpen && canBackClean) { goBackClean() }
@@ -1514,7 +1526,7 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
             }
             Column(
                 Modifier.align(Alignment.BottomCenter).blockTaps().fillMaxWidth().widthIn(max = 720.dp)
-                    .background(Color(0xFF15191F), RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
+                    .background(Color(0x9915191F), RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
                     .border(2.dp, Color(0xFF2EE66B), RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
                     .padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -1539,7 +1551,7 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
                     itemsIndexed(cur) { _, v -> row(v) }
                     earlier.forEach { (page, vids) ->
                         item {
-                            FocusBox(onClick = { go(page); main.postDelayed({ listOpen = false }, 1000) }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                            FocusBox(onClick = { listOpen = false; go(page) }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
                                 Text("EARLIER · " + vids.first().title.ifBlank { "Video" } + " · " + (Uri.parse(page).host ?: "") + "  ›",
                                     fontSize = 11.sp, color = Color(0xFF2EE66B), fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp))
@@ -1588,9 +1600,9 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
                     Text("[${v.quality}] " + v.title.ifBlank { bestName() }.ifBlank { "Video" }, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                     Text((v.info.ifBlank { v.kind }) + " · from " + (Uri.parse(v.page).host ?: ""), fontSize = 11.sp, color = Color(0xFFAAAAAA))
                     listOf("▶  Play now", "⬇▶  Download & watch", "⬇  Download only", "📤  Send to a device…", "⬇📺  Download here & stream to TV").forEachIndexed { i, label ->
-                        // The action starts right away; the popup itself stays up 1 s longer so a straggling
-                        // touch/click from this same tap still lands on it, never on the page underneath.
-                        FocusBox(onClick = { act(v, i); main.postDelayed({ choose = null; listOpen = false }, 1000) }, modifier = Modifier.fillMaxWidth()) {
+                        // Closes at once; the shared blocker (above) keeps swallowing clicks for 1 s after
+                        // ANY close, so a straggling touch/click from this same tap still can't reach the page.
+                        FocusBox(onClick = { choose = null; listOpen = false; act(v, i) }, modifier = Modifier.fillMaxWidth()) {
                             Text(label, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp))
                         }
                     }
@@ -1768,7 +1780,7 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
                     FocusBox(onClick = {
                         AdBlock.block(h, site())
                         Toast.makeText(context, "🚫 $h blocked", Toast.LENGTH_SHORT).show()
-                        main.postDelayed({ confirmBlock = null; showPage = false; listOpen = false }, 1000)
+                        confirmBlock = null; showPage = false; listOpen = false
                     }, modifier = Modifier.fillMaxWidth().background(Color(0xFF5A2230), RoundedCornerShape(10.dp)).border(1.dp, Color(0xFFFF8A80), RoundedCornerShape(10.dp))) {
                         Text("🚫  Accept — block it", fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp))
                     }
@@ -1897,7 +1909,7 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
                                     Text(p.title.ifBlank { p.url }, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text(Uri.parse(p.page.ifBlank { p.url }).host.orEmpty(), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
                                 }
-                                SmallButton("▶", { LinkActions.play(context, p.url, p.title); main.postDelayed({ historyOpen = false }, 1000) })
+                                SmallButton("▶", { historyOpen = false; LinkActions.play(context, p.url, p.title) })
                             }
                         }
                     }
