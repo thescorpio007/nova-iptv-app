@@ -1105,14 +1105,14 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
     val overlayOpenRaw = listOpen || settingsOpen || tabsOpen || fullView != null || historyOpen || clearAsk ||
         choose != null || confirmBlock != null || askTab != null
     // overlayOpen itself goes true the instant anything opens, but — whatever closes it — it stays true
-    // for one more second after everything above goes false. A trailing/ghost click right as a panel or
+    // for two more seconds after everything above goes false. A trailing/ghost click right as a panel or
     // popup closes still lands on the blocker, never on the page, no matter which action closed it.
     var overlayOpen by remember { mutableStateOf(overlayOpenRaw) }
     androidx.compose.runtime.LaunchedEffect(overlayOpenRaw) {
         if (overlayOpenRaw) {
             overlayOpen = true
         } else {
-            kotlinx.coroutines.delay(1000)
+            kotlinx.coroutines.delay(2000)
             overlayOpen = false
         }
     }
@@ -1526,7 +1526,7 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
             }
             Column(
                 Modifier.align(Alignment.BottomCenter).blockTaps().fillMaxWidth().widthIn(max = 720.dp)
-                    .background(Color(0x9915191F), RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
+                    .background(Color(0xFF15191F), RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
                     .border(2.dp, Color(0xFF2EE66B), RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
                     .padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
