@@ -119,6 +119,22 @@ object NovaInput {
     /** The mouse moved. */
     fun mouseUsed() { if (!mouse) mouse = true }
 
+    /** Two clicks landing this close together are treated as one physical press that fired twice —
+     *  a known fault on some air-mouse/remote hardware (a worn or bouncing OK/trigger switch sends
+     *  a second touch or key event a few milliseconds after the first). Far too fast for a person
+     *  to have pressed twice on purpose, so the second one is simply dropped, app-wide. */
+    private const val CLICK_DEBOUNCE_MS = 150L
+    private var lastClickAt = 0L
+
+    /** Call right before acting on any click/press. Returns false — do nothing — if a click was
+     *  already accepted less than CLICK_DEBOUNCE_MS ago. */
+    fun clickAllowed(): Boolean {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (now - lastClickAt < CLICK_DEBOUNCE_MS) return false
+        lastClickAt = now
+        return true
+    }
+
     /**
      * A remote button was pressed: the mouse highlight goes away and the remote continues from where the
      * remote was (never from the mouse's position). Returns false: the key is never swallowed.
@@ -221,7 +237,9 @@ fun FocusBox(
                         androidx.compose.ui.input.key.KeyEventType.KeyUp -> {
                             if (!okSeenDown) return@onPreviewKeyEvent false
                             okSeenDown = false
-                            if (okLong || ne.eventTime - ne.downTime >= LONG_OK_MS) onLongClick() else click()
+                            if (NovaInput.clickAllowed()) {
+                                if (okLong || ne.eventTime - ne.downTime >= LONG_OK_MS) onLongClick() else click()
+                            }
                             true
                         }
                         else -> false
@@ -231,8 +249,8 @@ fun FocusBox(
             // A click / tap also gives this item the keyboard focus, so the remote's arrows continue from here
             // (not from the first item on screen).
             .combinedClickable(
-                onClick = { runCatching { selfFocus.requestFocus() }; click() },
-                onLongClick = onLongClick?.let { lc -> { runCatching { selfFocus.requestFocus() }; lc() } },
+                onClick = { if (NovaInput.clickAllowed()) { runCatching { selfFocus.requestFocus() }; click() } },
+                onLongClick = onLongClick?.let { lc -> { if (NovaInput.clickAllowed()) { runCatching { selfFocus.requestFocus() }; lc() } } },
             )
     ) {
         content(focused)
