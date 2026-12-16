@@ -88,6 +88,8 @@ data class MediaDetails(
     /** YouTube video id or full address. */
     val trailer: String? = null,
     val country: String? = null,
+    /** Runtime in minutes, when the provider gives one — used for the "End Time" line. */
+    val durationMinutes: Int? = null,
 )
 
 data class Episode(
@@ -98,6 +100,8 @@ data class Episode(
     val extension: String,
     val plot: String?,
     val image: String?,
+    /** This episode's own runtime in minutes, when the provider gives one. */
+    val durationMinutes: Int? = null,
 )
 
 data class SeriesInfo(

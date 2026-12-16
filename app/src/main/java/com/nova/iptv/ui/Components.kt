@@ -477,6 +477,8 @@ fun RowItem(
     /** Status dot (works / not working / can't play here / not checked), null = no dot. */
     dot: com.nova.iptv.data.StreamCheck.Status? = null,
     onDoubleClick: (() -> Unit)? = null,
+    /** A separate line below subtitle/extra, e.g. "42m · End Time: 20:36". */
+    meta: String? = null,
 ) {
     val padV = when (size) { "compact" -> 3.dp; "large" -> 13.dp; else -> 8.dp }
     val logoW = when (size) { "compact" -> 44.dp; "large" -> 76.dp; else -> 56.dp }
@@ -531,6 +533,15 @@ fun RowItem(
                             overflow = TextOverflow.Ellipsis,
                             fontSize = 12.sp,
                             color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    if (!meta.isNullOrBlank()) {
+                        Text(
+                            meta,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            fontSize = 12.sp,
+                            color = androidx.compose.ui.graphics.Color(0xFF7CD992),
                         )
                     }
                 }

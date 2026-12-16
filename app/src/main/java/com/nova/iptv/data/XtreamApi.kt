@@ -164,6 +164,7 @@ class XtreamApi(
                     extension = o.str("container_extension") ?: "mp4",
                     plot = epInfo?.str("plot"),
                     image = epInfo?.str("movie_image"),
+                    durationMinutes = epInfo?.let { minutesOf(it) } ?: minutesOf(o),
                 )
             )
         }
@@ -308,7 +309,25 @@ class XtreamApi(
                 poster = o.str("movie_image") ?: o.str("cover_big") ?: o.str("cover"),
                 trailer = o.str("youtube_trailer") ?: o.str("trailer"),
                 country = o.str("country"),
+                durationMinutes = minutesOf(o),
             )
+        }
+
+        /** Same sources as [detailsOf]'s duration text, but as raw minutes — for computing an "End Time". */
+        internal fun minutesOf(o: JsonObject): Int? {
+            o.str("duration")?.let { raw ->
+                val parts = raw.trim().split(":").mapNotNull { it.trim().toIntOrNull() }
+                if (parts.size >= 2 && raw.contains(':')) {
+                    val m = if (parts.size == 3) parts[0] * 60 + parts[1] else parts[0] * 60 + parts[1]
+                    if (m > 0) return m
+                } else {
+                    val d = DIGITS.find(raw)?.value?.toIntOrNull()
+                    if (d != null && d > 0) return d
+                }
+            }
+            o.str("duration_secs")?.toLongOrNull()?.takeIf { it > 0 }?.let { return (it / 60).toInt() }
+            o.str("episode_run_time")?.toIntOrNull()?.takeIf { it > 0 }?.let { return it }
+            return null
         }
 
         /** Rating out of 10: "rating", or "rating_5based" doubled. Null when missing or 0. */

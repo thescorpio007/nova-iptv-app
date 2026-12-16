@@ -63,15 +63,16 @@ class DownloadService : Service() {
         lanes.filter { it.startsWith("srv:") }.distinct().forEach { lane ->
             if (workers[lane] == null) workers[lane] = Thread({ runQueue(lane, lane) }, "NovaDl-$lane").also { it.start() }
         }
-        // Links: as many workers as waiting links, up to 4.
+        // Links: one worker per link waiting right now — no cap, so they all run at once.
         var waitingLinks = lanes.count { it == "link" }
-        for (slot in 1..DownloadCenter.LINK_SLOTS) {
-            if (waitingLinks <= 0) break
+        var slot = 1
+        while (waitingLinks > 0) {
             val key = "link#$slot"
             if (workers[key] == null) {
                 workers[key] = Thread({ runQueue(key, "link") }, "NovaDl-$key").also { it.start() }
                 waitingLinks--
             }
+            slot++
         }
         if (workers.isEmpty()) {
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)

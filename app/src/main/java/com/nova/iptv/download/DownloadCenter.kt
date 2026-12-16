@@ -102,9 +102,6 @@ object DownloadCenter {
     /** A download being watched while it downloads: it goes first. */
     @Volatile private var priorityId: String? = null
 
-    /** Links (not your IPTV servers) downloading at the same time. */
-    const val LINK_SLOTS = 4
-
     /** The IPTV account a download comes from, or null for other links. */
     fun accountOf(url: String): com.nova.iptv.data.Account? {
         val host = runCatching { java.net.URI(url).host }.getOrNull() ?: return null
@@ -117,7 +114,7 @@ object DownloadCenter {
 
     /**
      * Lanes: each IPTV server downloads one film at a time ("srv:<account>", so watching is never blocked);
-     * other links share the "link" lane, up to [LINK_SLOTS] at once.
+     * other links share the "link" lane, with no limit on how many run at once.
      */
     fun laneOf(url: String): String = accountOf(url)?.let { "srv:" + it.id } ?: "link"
 
@@ -145,7 +142,7 @@ object DownloadCenter {
             val sec = (r.totalBytes - r.doneBytes) / r.speed
             " (" + (if (sec >= 3600) "${sec / 3600} h ${sec % 3600 / 60} min" else if (sec >= 60) "${sec / 60} min" else "$sec s") + " left)"
         } else ""
-        if (lane == "link") return if (running.size >= LINK_SLOTS) "waiting — $LINK_SLOTS links already downloading" else "waiting for its turn"
+        if (lane == "link") return "waiting for its turn" // links run unlimited in parallel, so this clears almost at once
         val acc = accountOf(d.url)?.name ?: "This server"
         return "waiting — $acc is busy with “${running.first().title}”" + left(running.first())
     }
@@ -173,10 +170,10 @@ object DownloadCenter {
         priorityId = item.id
         // Others that are downloading step back into the queue (they keep what they already have).
         // Others of the same lane step back into the queue (they keep what they already have):
-        // the same server always; for links only when all slots are taken.
+        // the same server always; links never step back for each other — they all run in parallel.
         val lane = laneOf(item.url)
         val sameLane = _items.value.filter { it.id != item.id && it.status == DownloadStatus.DOWNLOADING && laneOf(it.url) == lane }
-        val stepBack = if (lane == "link") sameLane.drop(LINK_SLOTS - 1) else sameLane
+        val stepBack = if (lane == "link") emptyList() else sameLane
         stepBack.forEach { other -> update(other.id) { o -> o.copy(status = DownloadStatus.QUEUED) } }
         if (get(item.id)?.status != DownloadStatus.DOWNLOADING) {
             update(item.id) { it.copy(status = DownloadStatus.QUEUED, error = null) }

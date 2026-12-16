@@ -49,7 +49,7 @@ fun DownloadsScreen(vm: MainViewModel, onPlay: PlayFn) {
         item {
             Text(
                 "Saved in: ${vm.downloadsFolder()}\n" +
-                    "Each IPTV server downloads one film at a time (one connection of your account). If your account allows only one connection, the download steps aside while you watch something from that server and continues by itself afterwards. Other links download up to 4 at once. " +
+                    "Each IPTV server downloads one film at a time (one connection of your account). If your account allows only one connection, the download steps aside while you watch something from that server and continues by itself afterwards. Other links all download at the same time, with no limit. " +
                     "Recordings are made from the ● Rec button (or a long press on OK) while you watch a channel; they continue in the background.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 13.sp,
@@ -106,7 +106,7 @@ fun DownloadsScreen(vm: MainViewModel, onPlay: PlayFn) {
         val split = items.filter { it.kind != "recording" }.partition { com.nova.iptv.download.DownloadCenter.isServer(it.url) }
         listOf(
             "🖥  YOUR IPTV SERVERS · 1 at a time per server (steps aside while you watch, then continues)" to split.first,
-            "🔗  OTHER LINKS · up to ${com.nova.iptv.download.DownloadCenter.LINK_SLOTS} at the same time" to split.second,
+            "🔗  OTHER LINKS · all run at the same time (no limit)" to split.second,
         ).forEach { (title, list) ->
         if (list.isNotEmpty()) item(key = title) {
             Text(title, fontSize = 12.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold,
@@ -194,6 +194,10 @@ private fun RecordingRow(
                 } else {
                     Text("Recording · Ready · " + (if (d.durationSec > 0) "$dur · " else "") + L.size(d.doneBytes) + gaps,
                         fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (d.durationSec > 0) {
+                        Text("End Time: " + L.hhmm(System.currentTimeMillis() + d.durationSec * 1000L),
+                            fontSize = 12.sp, color = androidx.compose.ui.graphics.Color(0xFF7CD992))
+                    }
                 }
                 if (d.durationSec > 0 && resumeAt > 0) {
                     Spacer(Modifier.height(6.dp))

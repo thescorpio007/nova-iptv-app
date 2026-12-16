@@ -1584,7 +1584,10 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
                 }
             }
             val curKeys = cur.map { it.key }.toSet()
+            // Grouped by page, but the group itself is placed by its newest video — so whichever page you
+            // visited most recently always sits closest to the top, never buried under an older one.
             val earlier = grabbed.filter { it.key !in curKeys }.groupBy { it.page }
+                .toList().sortedByDescending { (_, vids) -> vids.maxOf { it.at } }
             val df = remember { java.text.SimpleDateFormat("d MMM HH:mm", java.util.Locale.getDefault()) }
             @Composable
             fun row(v: FoundVideo) {
@@ -1616,7 +1619,7 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
             }
             Column(
                 Modifier.align(Alignment.BottomCenter).blockTaps().fillMaxWidth().widthIn(max = 720.dp)
-                    .background(Color(0xFF15191F), RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
+                    .background(Color(0xCC15191F), RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
                     .border(2.dp, Color(0xFF2EE66B), RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
                     .padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),

@@ -149,6 +149,7 @@ class VodControls(
     private lateinit var seekBar: SeekBar
     private lateinit var timeNow: TextView
     private lateinit var timeTotal: TextView
+    private lateinit var endTimeView: TextView
     private lateinit var speedButton: TextView
     private lateinit var aspectButton: TextView
     private lateinit var brightness: VerticalLevel
@@ -375,6 +376,13 @@ class VodControls(
         timeline.addView(seekBar)
         timeline.addView(timeTotal)
         col.addView(timeline)
+        // The clock time you'd finish at if you watched straight through from here — never shown for live.
+        endTimeView = text("", 13f).apply {
+            setTextColor(0xFF7CD992.toInt())
+            gravity = Gravity.END
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        col.addView(endTimeView)
         diskStatusView = text("", 13f).apply {
             setTextColor(0xFF2EE66B.toInt())
             setPadding(dp(4), 0, 0, dp(2))
@@ -614,6 +622,7 @@ class VodControls(
         }
         if (!userSeeking) timeNow.text = format(pos)
         timeTotal.text = if (d > 0) format(d) else "--:--"
+        endTimeView.text = if (d > 0) "End Time: " + com.nova.iptv.data.XtreamApi.formatTime(System.currentTimeMillis() + (d - pos).coerceAtLeast(0)) else ""
         seekBar.keyProgressIncrement = if (d > 0) (10_000L * 1000 / d).toInt().coerceAtLeast(1) else 10
         if (controls.visibility == View.VISIBLE && !isPanelOpen && p.isPlaying && !pinned &&
             System.currentTimeMillis() - lastInteraction > 5000

@@ -225,6 +225,14 @@ fun MovieDetailScreen(vm: MainViewModel, d: MovieDetailState, onPlay: PlayFn) {
                         InfoLine("Directed by:", det.director, labelWidth)
                         InfoLine("Release date:", release, labelWidth)
                         InfoLine("Duration:", det.duration, labelWidth)
+                        det.durationMinutes?.let { m ->
+                            Text(
+                                "End Time: " + com.nova.iptv.data.XtreamApi.formatTime(System.currentTimeMillis() + m * 60_000L),
+                                fontSize = 13.sp,
+                                color = androidx.compose.ui.graphics.Color(0xFF7CD992),
+                                modifier = Modifier.padding(start = labelWidth, top = 1.dp, bottom = 2.dp),
+                            )
+                        }
                         InfoLine("Genre:", det.genre, labelWidth)
                         InfoLine("Cast:", det.cast, labelWidth, maxLines = 3)
                         InfoLine("Country:", det.country, labelWidth)
@@ -437,6 +445,10 @@ fun SeriesDetailScreen(vm: MainViewModel, d: SeriesDetailState, onPlay: PlayFn) 
                             dot = dot,
                             extra = if (dot?.state == com.nova.iptv.data.StreamCheck.State.BAD && manyAccounts)
                                 "Not working on ${vm.accountName(d.series.accountId)} — try this series on your other server" else null,
+                            meta = e.durationMinutes?.let { m ->
+                                com.nova.iptv.data.XtreamApi.formatMinutes(m.toLong()) + "  ·  End Time: " +
+                                    com.nova.iptv.data.XtreamApi.formatTime(System.currentTimeMillis() + m * 60_000L)
+                            },
                             subtitle = e.plot,
                             image = e.image ?: d.series.cover,
                             onClick = { vm.allEpisodeItems(info, season, index).let { (l, i) -> onPlay(l, i) } },
