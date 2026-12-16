@@ -1,0 +1,2 @@
+Fake Xtream server on :8080
+127.0.0.1 "GET /player_api.php?username=alice&password=x HTTP/1.1" 200 -
