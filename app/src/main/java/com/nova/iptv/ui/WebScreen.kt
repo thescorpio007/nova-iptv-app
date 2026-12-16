@@ -1454,9 +1454,12 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("🎬 Grabbed videos (${cur.size + earlier.sumOf { it.second.size }})", fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.weight(1f))
-                if (cur.size > 1) SmallButton(if (testing) "🧪 Testing…" else "🧪 Test all", { if (!testing) testAll() })
-                if (grabbed.isNotEmpty() || cur.isNotEmpty()) SmallButton("🗑 Clear all", { clearAsk = true })
+                Text("🎬 Grabbed videos (${cur.size + earlier.sumOf { it.second.size }})", fontWeight = FontWeight.Bold, fontSize = 15.sp,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                // Icon-only here (no text): this panel can be a narrow ~30%-width side column in landscape, and
+                // text labels on these two buttons were squeezing the title (and even the ✕ below) off entirely.
+                if (cur.size > 1) SmallButton(if (testing) "🧪…" else "🧪", { if (!testing) testAll() })
+                if (grabbed.isNotEmpty() || cur.isNotEmpty()) SmallButton("🗑", { clearAsk = true })
                 SmallButton("✕", { listOpen = false })
             }
             val listState = androidx.compose.foundation.lazy.rememberLazyListState()
@@ -1520,53 +1523,61 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
                             onSubmit = { go(address) },
                         )
                     } else Spacer(Modifier.weight(1f))
-                    FocusBox(
-                        onClick = { reloadClean() },
-                        modifier = Modifier.background(Color(0x212EE66B), RoundedCornerShape(12.dp)).border(1.dp, Color(0x8C2EE66B), RoundedCornerShape(12.dp)),
-                        shape = RoundedCornerShape(12.dp),
-                    ) { Text("⟳", fontSize = 15.sp, color = Color(0xFF2EE66B), maxLines = 1, softWrap = false, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)) }
-                    FocusBox(onClick = { goBackClean() }, onLongClick = { histOpen = true }, shape = RoundedCornerShape(12.dp)) {
-                        Text("←", fontSize = 14.sp, modifier = Modifier.background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(12.dp)).padding(horizontal = 8.dp, vertical = 3.dp))
-                    }
-                    FocusBox(onClick = { if (histCanFwd()) histGo(1) else Toast.makeText(context, "No next page", Toast.LENGTH_SHORT).show() }, shape = RoundedCornerShape(12.dp)) {
-                        Text("→", fontSize = 14.sp, modifier = Modifier.background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(12.dp)).padding(horizontal = 8.dp, vertical = 3.dp))
-                    }
-                    FocusBox(onClick = { listOpen = !listOpen }, shape = RoundedCornerShape(12.dp)) {
-                        Text("🎬 ${found.size}", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (found.isNotEmpty()) Color(0xFF00210B) else Color.White, maxLines = 1,
-                            modifier = Modifier.background(if (found.isNotEmpty()) Color(0xFF2EE66B) else MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(12.dp))
-                                .padding(horizontal = 7.dp, vertical = 3.dp))
-                    }
-                    FocusBox(onClick = { shieldOpen = true }, shape = RoundedCornerShape(12.dp)) {
-                        Text(if (adLevel == "off" || site() in allow) "🛡 off" else "🛡 ${blocked + removedBoxes}", fontSize = 12.sp, color = Color(0xFFBFF5D3), maxLines = 1,
-                            modifier = Modifier.background(Color(0xFF0F2A1C), RoundedCornerShape(12.dp)).padding(horizontal = 7.dp, vertical = 3.dp))
-                    }
-                    Box {
-                        FocusBox(onClick = { moreOpen = true }, shape = RoundedCornerShape(12.dp)) {
-                            Text("⋯", fontSize = 15.sp, modifier = Modifier.background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(12.dp)).padding(horizontal = 9.dp, vertical = 2.dp))
+                    // The address box above keeps its own fixed space; everything after it (⟳ ← → 🎬 🛡 ⋯) now
+                    // slides sideways on its own when there isn't room for all of it, instead of the extra
+                    // buttons being silently cut off at the screen edge with no way to reach them.
+                    Row(
+                        Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        FocusBox(
+                            onClick = { reloadClean() },
+                            modifier = Modifier.background(Color(0x212EE66B), RoundedCornerShape(12.dp)).border(1.dp, Color(0x8C2EE66B), RoundedCornerShape(12.dp)),
+                            shape = RoundedCornerShape(12.dp),
+                        ) { Text("⟳", fontSize = 15.sp, color = Color(0xFF2EE66B), maxLines = 1, softWrap = false, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)) }
+                        FocusBox(onClick = { goBackClean() }, onLongClick = { histOpen = true }, shape = RoundedCornerShape(12.dp)) {
+                            Text("←", fontSize = 14.sp, modifier = Modifier.background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(12.dp)).padding(horizontal = 8.dp, vertical = 3.dp))
                         }
-                        val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
-                        androidx.compose.material3.DropdownMenu(expanded = moreOpen, onDismissRequest = { moreOpen = false }) {
-                            val marked = bookmarks.any { it.url == WebState.pageUrl }
-                            androidx.compose.material3.DropdownMenuItem(text = { Text(if (marked) "★ Bookmarked" else "☆ Bookmark this page") }, onClick = {
-                                moreOpen = false
-                                if (showPage && WebState.pageUrl.isNotBlank()) {
-                                    if (WebStore.flag("pinSettings")) PinGate.require(hasPin) { WebStore.toggleBookmark(title, WebState.pageUrl) }
-                                    else WebStore.toggleBookmark(title, WebState.pageUrl)
-                                }
-                            })
-                            androidx.compose.material3.DropdownMenuItem(text = { Text("★ Bookmarks list") }, onClick = { moreOpen = false; showPage = false; listOpen = false })
-                            androidx.compose.material3.DropdownMenuItem(text = { Text("▢ Tabs (${WebState.tabs.size})") }, onClick = { moreOpen = false; tabsOpen = true })
-                            androidx.compose.material3.DropdownMenuItem(text = { Text("📋 Paste & go") }, onClick = {
-                                moreOpen = false
-                                clipboard.getText()?.text?.trim()?.takeIf { it.isNotEmpty() }?.let { go(it) }
-                                    ?: Toast.makeText(context, "Nothing copied yet", Toast.LENGTH_SHORT).show()
-                            })
-                            androidx.compose.material3.DropdownMenuItem(text = { Text("Go › (open the address)") }, onClick = { moreOpen = false; go(address) })
-                            androidx.compose.material3.DropdownMenuItem(text = { Text(if (scanning) "🔎 Scanning…" else "🔎 Scan servers") }, onClick = { moreOpen = false; scanServers() })
-                            androidx.compose.material3.DropdownMenuItem(text = { Text("⚙ Browser settings") }, onClick = {
-                                moreOpen = false
-                                if (WebStore.flag("pinSettings")) PinGate.require(hasPin) { settingsOpen = true } else settingsOpen = true
-                            })
+                        FocusBox(onClick = { if (histCanFwd()) histGo(1) else Toast.makeText(context, "No next page", Toast.LENGTH_SHORT).show() }, shape = RoundedCornerShape(12.dp)) {
+                            Text("→", fontSize = 14.sp, modifier = Modifier.background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(12.dp)).padding(horizontal = 8.dp, vertical = 3.dp))
+                        }
+                        FocusBox(onClick = { listOpen = !listOpen }, shape = RoundedCornerShape(12.dp)) {
+                            Text("🎬 ${found.size}", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (found.isNotEmpty()) Color(0xFF00210B) else Color.White, maxLines = 1,
+                                modifier = Modifier.background(if (found.isNotEmpty()) Color(0xFF2EE66B) else MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(12.dp))
+                                    .padding(horizontal = 7.dp, vertical = 3.dp))
+                        }
+                        FocusBox(onClick = { shieldOpen = true }, shape = RoundedCornerShape(12.dp)) {
+                            Text(if (adLevel == "off" || site() in allow) "🛡 off" else "🛡 ${blocked + removedBoxes}", fontSize = 12.sp, color = Color(0xFFBFF5D3), maxLines = 1,
+                                modifier = Modifier.background(Color(0xFF0F2A1C), RoundedCornerShape(12.dp)).padding(horizontal = 7.dp, vertical = 3.dp))
+                        }
+                        Box {
+                            FocusBox(onClick = { moreOpen = true }, shape = RoundedCornerShape(12.dp)) {
+                                Text("⋯", fontSize = 15.sp, modifier = Modifier.background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(12.dp)).padding(horizontal = 9.dp, vertical = 2.dp))
+                            }
+                            val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+                            androidx.compose.material3.DropdownMenu(expanded = moreOpen, onDismissRequest = { moreOpen = false }) {
+                                val marked = bookmarks.any { it.url == WebState.pageUrl }
+                                androidx.compose.material3.DropdownMenuItem(text = { Text(if (marked) "★ Bookmarked" else "☆ Bookmark this page") }, onClick = {
+                                    moreOpen = false
+                                    if (showPage && WebState.pageUrl.isNotBlank()) {
+                                        if (WebStore.flag("pinSettings")) PinGate.require(hasPin) { WebStore.toggleBookmark(title, WebState.pageUrl) }
+                                        else WebStore.toggleBookmark(title, WebState.pageUrl)
+                                    }
+                                })
+                                androidx.compose.material3.DropdownMenuItem(text = { Text("★ Bookmarks list") }, onClick = { moreOpen = false; showPage = false; listOpen = false })
+                                androidx.compose.material3.DropdownMenuItem(text = { Text("▢ Tabs (${WebState.tabs.size})") }, onClick = { moreOpen = false; tabsOpen = true })
+                                androidx.compose.material3.DropdownMenuItem(text = { Text("📋 Paste & go") }, onClick = {
+                                    moreOpen = false
+                                    clipboard.getText()?.text?.trim()?.takeIf { it.isNotEmpty() }?.let { go(it) }
+                                        ?: Toast.makeText(context, "Nothing copied yet", Toast.LENGTH_SHORT).show()
+                                })
+                                androidx.compose.material3.DropdownMenuItem(text = { Text("Go › (open the address)") }, onClick = { moreOpen = false; go(address) })
+                                androidx.compose.material3.DropdownMenuItem(text = { Text(if (scanning) "🔎 Scanning…" else "🔎 Scan servers") }, onClick = { moreOpen = false; scanServers() })
+                                androidx.compose.material3.DropdownMenuItem(text = { Text("⚙ Browser settings") }, onClick = {
+                                    moreOpen = false
+                                    if (WebStore.flag("pinSettings")) PinGate.require(hasPin) { settingsOpen = true } else settingsOpen = true
+                                })
+                            }
                         }
                     }
                 }
