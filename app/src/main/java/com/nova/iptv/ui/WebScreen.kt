@@ -963,19 +963,25 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
                     if (current() && navCover != null) main.post { navProblem = "This site sent you to ${u.host}, which is on the ad / scam lists — it was not opened."; navCover = u.toString() }
                     return true
                 }
-                // An address you opened yourself may move to its new home (e.g. a site's new address): allowed for 15 s.
-                if (request.isForMainFrame && System.currentTimeMillis() - WebState.userNavAt < 15_000) {
+                // An address you opened yourself may move to its new home (e.g. a site's own new address):
+                // allowed for 15 s, but ONLY if it stays on the SAME site. A different site arriving inside
+                // that window is almost always a delayed ad redirect riding on your recent tap (fired a few
+                // seconds late on purpose, to look like part of your own navigation) — it must never be
+                // allowed to silently replace the page you're on. So any off-site navigation here — whether
+                // inside that window or the older no-gesture redirect check below — opens as a new
+                // background tab instead; the page you're looking at never changes on its own.
+                val withinGrace = System.currentTimeMillis() - WebState.userNavAt < 15_000
+                val sameSite = site().isEmpty() || AdBlock.siteOf(u.host) == site()
+                if (request.isForMainFrame && withinGrace && sameSite) {
                     WebState.userNavAt = System.currentTimeMillis()
                     return false
                 }
-                if (request.isForMainFrame && !request.hasGesture() && WebStore.flag("redirects") && level() != "off" &&
-                    site().isNotEmpty() && AdBlock.siteOf(u.host) != site()
+                if (request.isForMainFrame && site().isNotEmpty() && !sameSite &&
+                    (withinGrace || (!request.hasGesture() && WebStore.flag("redirects") && level() != "off"))
                 ) {
                     main.post { blocked++ }
-                    // Always told (even with short messages off): otherwise the page just seems not to open.
-                    val msg = "🚫 Redirect to ${u.host} blocked — tap Go again to open it"
-                    main.post { note = msg; address = u.toString(); main.postDelayed({ if (note == msg) note = null }, 6000) }
-                    if (current() && navCover != null) main.post { navProblem = "This site sent you to its other address ${u.host} — blocked as a redirect."; navCover = u.toString() }
+                    main.post { openTabBackground(u.toString(), WebState.pageUrl) }
+                    showNote("↗ ${u.host} tried to take over this page — opened in a background tab instead")
                     return true
                 }
                 return false
