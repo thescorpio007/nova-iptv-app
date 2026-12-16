@@ -1168,7 +1168,14 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
         }
     }
 
-    BackHandler(enabled = fullView != null) { fullCallback?.onCustomViewHidden(); fullView = null }
+    // Exiting full screen now needs two Back presses (like leaving the Web tab below), so a single stray
+    // Back can't drop you out of a video you meant to keep watching.
+    var lastFullBack by remember { mutableStateOf(0L) }
+    BackHandler(enabled = fullView != null) {
+        val now = System.currentTimeMillis()
+        if (now - lastFullBack < 2000) { fullCallback?.onCustomViewHidden(); fullView = null }
+        else { lastFullBack = now; Toast.makeText(context, "Press Back again to exit full screen", Toast.LENGTH_SHORT).show() }
+    }
     BackHandler(enabled = fullView == null && (listOpen || settingsOpen)) { listOpen = false; settingsOpen = false }
     // While the Grabbed videos list is open the remote's focus stays on it (the page behind can't be clicked with OK).
     androidx.compose.runtime.DisposableEffect(listOpen, webView) {
@@ -2018,7 +2025,19 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
             val activity = context.findActivity()
             val decor = activity?.window?.decorView as? ViewGroup
             if (v != null && activity != null && decor != null) {
-                val wrapper = FrameLayout(context).apply {
+                // The remote's OK press used to land on whatever the page's own fullscreen video controls
+                // had focused (often an exit/collapse icon) and silently drop out of full screen. OK is
+                // swallowed here instead — Back (handled separately, above) is the only way out now.
+                val wrapper = object : FrameLayout(context) {
+                    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+                        val code = event.keyCode
+                        if (code == android.view.KeyEvent.KEYCODE_DPAD_CENTER ||
+                            code == android.view.KeyEvent.KEYCODE_ENTER ||
+                            code == android.view.KeyEvent.KEYCODE_BUTTON_A
+                        ) return true
+                        return super.dispatchKeyEvent(event)
+                    }
+                }.apply {
                     setBackgroundColor(android.graphics.Color.BLACK)
                     (v.parent as? ViewGroup)?.removeView(v)
                     addView(v, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
