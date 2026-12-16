@@ -133,6 +133,37 @@ fun Modifier.scrollBar(state: LazyListState): Modifier = composed {
     )
 }
 
+/** The same bar as [scrollBar], drawn on the LEFT edge too (mouse / touch on a window or tablet: grab it from either side). */
+fun Modifier.scrollBarLeft(state: LazyListState): Modifier = composed {
+    val scope = rememberCoroutineScope()
+    scrollBar(
+        info = {
+            val li = state.layoutInfo
+            val total = li.totalItemsCount
+            val vis = li.visibleItemsInfo.size
+            if (total == 0 || vis >= total) BarInfo(0f, 1f, null)
+            else BarInfo(
+                state.firstVisibleItemIndex.toFloat() / (total - vis).coerceAtLeast(1),
+                vis.toFloat() / total,
+                "${(state.firstVisibleItemIndex + 1).coerceAtMost(total)} / $total",
+            )
+        },
+        scrolling = { state.isScrollInProgress },
+        scrollTo = { f ->
+            val li = state.layoutInfo
+            val target = (f.coerceIn(0f, 1f) * (li.totalItemsCount - li.visibleItemsInfo.size + 1)).toInt()
+            scope.launch { state.scrollToItem(target.coerceIn(0, (li.totalItemsCount - 1).coerceAtLeast(0))) }
+        },
+        nudge = { up ->
+            val li = state.layoutInfo
+            val vis = li.visibleItemsInfo.size.coerceAtLeast(1)
+            val target = (state.firstVisibleItemIndex + if (up) -vis else vis).coerceIn(0, (li.totalItemsCount - 1).coerceAtLeast(0))
+            scope.launch { state.animateScrollToItem(target) }
+        },
+        left = true,
+    )
+}
+
 fun Modifier.scrollBar(state: LazyGridState): Modifier = composed {
     val scope = rememberCoroutineScope()
     scrollBar(

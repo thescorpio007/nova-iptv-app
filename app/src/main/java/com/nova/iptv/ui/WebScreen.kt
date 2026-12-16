@@ -1450,21 +1450,21 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
             modifier.blockTaps()
                 .background(Color(0xCC15191F))
                 .border(1.dp, Color(0xFF2EE66B))
-                .padding(12.dp),
+                .padding(vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("🎬 Grabbed videos (${cur.size + earlier.sumOf { it.second.size }})", fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.weight(1f))
                 if (cur.size > 1) SmallButton(if (testing) "🧪 Testing…" else "🧪 Test all", { if (!testing) testAll() })
                 if (grabbed.isNotEmpty() || cur.isNotEmpty()) SmallButton("🗑 Clear all", { clearAsk = true })
                 SmallButton("✕", { listOpen = false })
             }
-            Text("Kept until you clear them · newest first · tap one → Play / Download & watch / Download", fontSize = 11.sp, color = Color(0xFFAAAAAA))
-            if (cur.size > 1) Text(
-                "When a page offers several servers/qualities, 🧪 Test all checks which actually respond, so the working ones sort to the top.",
-                fontSize = 11.sp, color = Color(0xFFAAAAAA),
-            )
-            LazyColumn(Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+            LazyColumn(
+                Modifier.fillMaxWidth().weight(1f).scrollBar(listState).scrollBarLeft(listState).padding(horizontal = 12.dp),
+                state = listState,
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
                 item {
                     Text("THIS PAGE" + (if (title.isNotBlank()) " · " + title.substringBefore(" » ") else ""), fontSize = 11.sp, color = Color(0xFF2EE66B),
                         fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
@@ -1480,10 +1480,6 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
                         }
                     }
                     itemsIndexed(vids) { _, v -> row(v) }
-                }
-                if (earlier.isNotEmpty()) item {
-                    Text("⚠ Older links may have expired on the site — if one doesn't play, open its page again (tap the page name).",
-                        fontSize = 11.sp, color = Color(0xFFFFB74D), modifier = Modifier.padding(top = 6.dp))
                 }
             }
         }
