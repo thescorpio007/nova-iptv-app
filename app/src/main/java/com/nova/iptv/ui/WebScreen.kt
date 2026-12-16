@@ -1625,7 +1625,7 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("🎬 Grabbed videos (${cur.size + earlier.values.sumOf { it.size }})", fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                    Text("🎬 Grabbed videos (${cur.size + earlier.sumOf { it.second.size }})", fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.weight(1f))
                     if (cur.size > 1) SmallButton(if (testing) "🧪 Testing…" else "🧪 Test all", { if (!testing) testAll() })
                     if (grabbed.isNotEmpty() || cur.isNotEmpty()) SmallButton("🗑 Clear all", { clearAsk = true })
                     SmallButton("✕", { listOpen = false })
