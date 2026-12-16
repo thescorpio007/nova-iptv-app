@@ -253,6 +253,16 @@ private fun clickJs(text: String): String =
     "(function(t){var best=null;document.querySelectorAll('a,button,li,span,div').forEach(function(e){var s=(e.innerText||'').trim();" +
         "if(s===t&&(!best||best.contains(e)))best=e;});if(best){best.scrollIntoView({block:'center'});best.click();}})(" + org.json.JSONObject.quote(text) + ")"
 
+/** Finds the page's biggest cluster of short, similarly-placed clickable elements (a "pick a server" row/column/grid),
+ *  remembers up to 10 of them on window, and returns their labels — [scanServers] then clicks through them one at a time. */
+private const val SCAN_FIND_JS = "(function(){function t(e){return (e.innerText||e.textContent||'').trim();}" +
+    "var cands=document.querySelectorAll('a,button,li,span,div');var m=new Map();" +
+    "for(var i=0;i<cands.length;i++){var e=cands[i],s=t(e);if(s.length<2||s.length>25||s.indexOf('\\n')>=0)continue;" +
+    "var p=e.parentElement;if(!p)continue;if(!m.has(p))m.set(p,[]);m.get(p).push(e);}" +
+    "var best=null,n=0;m.forEach(function(list){if(list.length>=3&&list.length>n){best=list;n=list.length;}});" +
+    "if(!best){window.__novaScanEls=[];return JSON.stringify([]);}var els=best.slice(0,10);window.__novaScanEls=els;" +
+    "return JSON.stringify(els.map(t));})()"
+
 private const val MAX_TABS = 10
 private val SAFE_HOST = Regex("[^A-Za-z0-9.-]")
 private val SAFE_HOST_PORT = Regex("[^A-Za-z0-9.:-]")
@@ -733,6 +743,73 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
         Toast.makeText(context, "🔗 Opened in a new background tab", Toast.LENGTH_SHORT).show()
     }
 
+    // ---- 🔎 Scan: tries the page's own "server"/source buttons one by one, in a hidden copy of the page that
+    // never appears on screen, to see which ones actually produce a playable stream. Best-effort: there is no
+    // universal way to spot "a server button" on every site, so this clicks the biggest cluster of short,
+    // similar-looking buttons it can find (the same kind of pattern the "no reaction" retry feature looks for).
+    var scanning by remember { mutableStateOf(false) }
+    var scanStatus by remember { mutableStateOf("") }
+    var scanResults by remember { mutableStateOf<List<FoundVideo>>(emptyList()) }
+    var scanResultsOpen by remember { mutableStateOf(false) }
+    fun scanServers() {
+        if (scanning) return
+        val pageUrl = WebState.pageUrl
+        if (!showPage || pageUrl.isBlank()) { Toast.makeText(context, "Open a page first", Toast.LENGTH_SHORT).show(); return }
+        scanning = true; scanStatus = "Opening a hidden copy of the page…"
+        val hits = java.util.concurrent.CopyOnWriteArrayList<FoundVideo>()
+        val seenScan = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+        val scanWv = WebView(context)
+        scanWv.settings.javaScriptEnabled = true
+        scanWv.settings.domStorageEnabled = true
+        scanWv.settings.userAgentString = webView.settings.userAgentString
+        fun finish() {
+            if (!scanning) return
+            scanning = false
+            scanResults = hits.toList()
+            scanResultsOpen = scanResults.isNotEmpty()
+            if (scanResults.isEmpty()) Toast.makeText(context, "🔎 Scan found no playable stream on this page", Toast.LENGTH_LONG).show()
+            runCatching { scanWv.stopLoading(); scanWv.destroy() }
+        }
+        scanWv.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                val m = VIDEO_EXT.find(request.url.path.orEmpty())
+                if (m != null) {
+                    val s = request.url.toString()
+                    val key = s.substringBefore('?')
+                    if (seenScan.add(key)) {
+                        val kind = when (m.groupValues[1].lowercase()) { "m3u8" -> "HLS"; "mpd" -> "DASH"; else -> m.groupValues[1].uppercase() }
+                        hits += FoundVideo(s, kind, pageUrl, info = "$kind · found by Scan")
+                    }
+                }
+                return null
+            }
+        }
+        scanWv.loadUrl(pageUrl, webView.url?.let { mapOf("Referer" to it) } ?: emptyMap())
+        main.postDelayed({
+            if (!scanning) return@postDelayed
+            scanStatus = "Looking for server buttons…"
+            scanWv.evaluateJavascript(SCAN_FIND_JS) { raw ->
+                if (!scanning) return@evaluateJavascript
+                val unwrapped = runCatching { org.json.JSONTokener(raw).nextValue() as? String }.getOrNull() ?: raw
+                val total = runCatching { org.json.JSONArray(unwrapped).length() }.getOrDefault(0)
+                if (total == 0) { finish(); return@evaluateJavascript }
+                var i = 0
+                fun step() {
+                    if (!scanning) return
+                    if (i >= total) { finish(); return }
+                    scanStatus = "Scanning ${i + 1}/$total…"
+                    val n = i
+                    scanWv.evaluateJavascript("(function(i){var e=(window.__novaScanEls||[])[i];if(e){e.scrollIntoView({block:'center'});e.click();}})($n)", null)
+                    i++
+                    main.postDelayed({ step() }, 2200)
+                }
+                step()
+            }
+        }, 2500)
+        // A safety cap: this never runs longer than 40 s, however the page behaves.
+        main.postDelayed({ finish() }, 40_000)
+    }
+
     // ---- clean history (← / →): only pages that stayed on screen are kept.
     var histVersion by remember { mutableIntStateOf(0) }
     fun record(view: WebView, url: String) {
@@ -1177,18 +1254,19 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
         else { lastFullBack = now; Toast.makeText(context, "Press Back again to exit full screen", Toast.LENGTH_SHORT).show() }
     }
     BackHandler(enabled = fullView == null && (listOpen || settingsOpen)) { listOpen = false; settingsOpen = false }
-    // While the Grabbed videos list is open the remote's focus stays on it (the page behind can't be clicked with OK).
-    androidx.compose.runtime.DisposableEffect(listOpen, webView) {
-        if (listOpen) { webView.clearFocus(); webView.isFocusable = false; webView.isFocusableInTouchMode = false }
-        onDispose { webView.isFocusable = true; webView.isFocusableInTouchMode = true }
-    }
+    // The Grabbed-videos panel now gets its own non-overlapping slice of the screen (a side column in landscape,
+    // a bottom section in portrait) instead of floating on top of the page, so there is no shared region left for
+    // a click to land on both at once — just hand it the focus first, for a quick start navigating its list.
+    androidx.compose.runtime.LaunchedEffect(listOpen) { if (listOpen) webView.clearFocus() }
     // A tap/click on any panel or popup above the page must never also reach the page underneath. The
     // Compose-side blockTaps() above only consumes the event inside Compose's own system; it can't stop
     // the WebView — a separate embedded Android view — from independently receiving the very same touch
     // or mouse click. So the WebView gets a real touch guard too, swallowing every touch while anything
     // is open over it (covers touch, mouse and remote alike, not just D-pad focus like the block above).
-    val overlayOpenRaw = listOpen || settingsOpen || tabsOpen || fullView != null || historyOpen || clearAsk ||
-        choose != null || confirmBlock != null || askTab != null
+    // listOpen is deliberately left out here — the Grabbed panel has its own non-overlapping slice of the
+    // screen now (see above), so there's nothing underneath it for this blocker to defend any more.
+    val overlayOpenRaw = settingsOpen || tabsOpen || fullView != null || historyOpen || clearAsk ||
+        choose != null || confirmBlock != null || askTab != null || scanResultsOpen
     // overlayOpen itself goes true the instant anything opens, but — whatever closes it — it stays true
     // for two more seconds after everything above goes false. A trailing/ghost click right as a panel or
     // popup closes still lands on the blocker, never on the page, no matter which action closed it.
@@ -1308,6 +1386,109 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
         }
     }
 
+    // ---- 🎬 grabbed videos: this page first, then earlier pages (kept until you clear them). Given its own
+    // non-overlapping slice of the screen by the caller (a side column in landscape, a bottom section in
+    // portrait) — it just fills whatever [modifier] it's handed, same list either way.
+    @Composable
+    fun GrabbedPanel(modifier: Modifier) {
+        val cur = found.sortedWith(
+            compareBy<FoundVideo> { it.protectedDrm }
+                .thenBy { testResults[it.key] == false } // failed tests sink to the bottom
+                .thenByDescending { it.height }
+                .thenBy { it.kind != "HLS" },
+        )
+        fun testAll() {
+            val targets = cur.filter { it.kind != "BLOB" && !it.protectedDrm }
+            if (targets.isEmpty()) return
+            testing = true
+            CoroutineScope(Dispatchers.IO).launch {
+                targets.forEach { v ->
+                    val ok = runCatching {
+                        app.http.newCall(okhttp3.Request.Builder().url(v.url).header("Range", "bytes=0-1023").build())
+                            .execute().use { it.isSuccessful || it.code == 206 }
+                    }.getOrDefault(false)
+                    main.post { testResults[v.key] = ok }
+                }
+                main.post { testing = false }
+            }
+        }
+        val curKeys = cur.map { it.key }.toSet()
+        // Grouped by page, but the group itself is placed by its newest video — so whichever page you
+        // visited most recently always sits closest to the top, never buried under an older one.
+        val earlier = grabbed.filter { it.key !in curKeys }.groupBy { it.page }
+            .toList().sortedByDescending { (_, vids) -> vids.maxOf { it.at } }
+        val df = remember { java.text.SimpleDateFormat("d MMM HH:mm", java.util.Locale.getDefault()) }
+        @Composable
+        fun row(v: FoundVideo) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                FocusBox(onClick = { if (v.protectedDrm) act(v, 0) else choose = v }, modifier = Modifier.weight(1f)) {
+                    Row(Modifier.padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            v.quality, fontWeight = FontWeight.Bold, fontSize = 12.sp,
+                            color = if (v.height >= 1080) Color(0xFF00210B) else Color.White,
+                            modifier = Modifier.background(
+                                when { v.height >= 1080 -> Color(0xFF2EE66B); v.height >= 720 -> Color(0xFF3D6FB8); else -> Color(0xFF555555) },
+                                RoundedCornerShape(5.dp),
+                            ).padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
+                        Column(Modifier.weight(1f).padding(start = 8.dp)) {
+                            Text(v.title.ifBlank { bestName() }.ifBlank { "Video" }, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                "🕒 " + (if (v.at > 0) df.format(java.util.Date(v.at)) else "now") + " · " +
+                                    (if (v.protectedDrm) "only on the website" else v.info.ifBlank { v.kind }) +
+                                    (when (testResults[v.key]) { true -> " · ✓ tested"; false -> " · ✗ did not respond"; null -> "" }),
+                                fontSize = 11.sp,
+                                color = if (testResults[v.key] == false) Color(0xFFFF8A80) else Color(0xFFAAAAAA), maxLines = 1,
+                            )
+                        }
+                    }
+                }
+                SmallButton("✕", { Grabbed.remove(v); found.removeAll { it.key == v.key } })
+            }
+        }
+        Column(
+            modifier.blockTaps()
+                .background(Color(0xCC15191F))
+                .border(1.dp, Color(0xFF2EE66B))
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("🎬 Grabbed videos (${cur.size + earlier.sumOf { it.second.size }})", fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                if (cur.size > 1) SmallButton(if (testing) "🧪 Testing…" else "🧪 Test all", { if (!testing) testAll() })
+                if (grabbed.isNotEmpty() || cur.isNotEmpty()) SmallButton("🗑 Clear all", { clearAsk = true })
+                SmallButton("✕", { listOpen = false })
+            }
+            Text("Kept until you clear them · newest first · tap one → Play / Download & watch / Download", fontSize = 11.sp, color = Color(0xFFAAAAAA))
+            if (cur.size > 1) Text(
+                "When a page offers several servers/qualities, 🧪 Test all checks which actually respond, so the working ones sort to the top.",
+                fontSize = 11.sp, color = Color(0xFFAAAAAA),
+            )
+            LazyColumn(Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                item {
+                    Text("THIS PAGE" + (if (title.isNotBlank()) " · " + title.substringBefore(" » ") else ""), fontSize = 11.sp, color = Color(0xFF2EE66B),
+                        fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+                    if (cur.isEmpty()) Text("No video found yet on this page — start the video, then look again.", fontSize = 12.sp, color = Color(0xFFAAAAAA))
+                }
+                itemsIndexed(cur) { _, v -> row(v) }
+                earlier.forEach { (page, vids) ->
+                    item {
+                        FocusBox(onClick = { listOpen = false; go(page) }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                            Text("EARLIER · " + vids.first().title.ifBlank { "Video" } + " · " + (Uri.parse(page).host ?: "") + "  ›",
+                                fontSize = 11.sp, color = Color(0xFF2EE66B), fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp))
+                        }
+                    }
+                    itemsIndexed(vids) { _, v -> row(v) }
+                }
+                if (earlier.isNotEmpty()) item {
+                    Text("⚠ Older links may have expired on the site — if one doesn't play, open its page again (tap the page name).",
+                        fontSize = 11.sp, color = Color(0xFFFFB74D), modifier = Modifier.padding(top = 6.dp))
+                }
+            }
+        }
+    }
+
     if (!unlocked) {
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1385,6 +1566,7 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
                                     ?: Toast.makeText(context, "Nothing copied yet", Toast.LENGTH_SHORT).show()
                             })
                             androidx.compose.material3.DropdownMenuItem(text = { Text("Go › (open the address)") }, onClick = { moreOpen = false; go(address) })
+                            androidx.compose.material3.DropdownMenuItem(text = { Text(if (scanning) "🔎 Scanning…" else "🔎 Scan servers") }, onClick = { moreOpen = false; scanServers() })
                             androidx.compose.material3.DropdownMenuItem(text = { Text("⚙ Browser settings") }, onClick = {
                                 moreOpen = false
                                 if (WebStore.flag("pinSettings")) PinGate.require(hasPin) { settingsOpen = true } else settingsOpen = true
@@ -1475,6 +1657,7 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
                         Text("${WebStore.textZoom}%", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         SmallButton("＋", { setZoom(WebStore.textZoom + 10) })
                     }
+                    SmallButton(if (scanning) "🔎 $scanStatus" else "🔎 Scan", { scanServers() })
                     SmallButton("⚙", {
                         if (WebStore.flag("pinSettings")) PinGate.require(hasPin) { settingsOpen = true } else settingsOpen = true
                     })
@@ -1484,7 +1667,11 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
                 Text(it, fontSize = 12.sp, color = Color(0xFFFFD08A),
                     modifier = Modifier.fillMaxWidth().background(Color(0xFF2A2112)).padding(horizontal = 12.dp, vertical = 4.dp))
             }
-            Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
+            // The Grabbed-videos panel used to float on top of the page (builds 111-116 kept hardening that
+            // overlay against stray clicks leaking through to the page beneath). Now, while it's open, it gets
+            // its own non-overlapping slice of the screen instead — a column on the right in landscape, a
+            // section at the bottom in portrait — so there is no shared pixel left for a click to pass through.
+            val pageContent: @Composable () -> Unit = {
                 // The web page only takes its own space (it is not shown at all on the bookmarks page).
                 if (showPage) Row(Modifier.fillMaxSize()) {
                     key(webView) {
@@ -1556,6 +1743,23 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
                 if (!showPage) StartPage(bookmarks, offer, onOpen = { go(it) }, onRestore = { restoreListOpen = true },
                     canEdit = { f -> if (WebStore.flag("pinSettings")) PinGate.require(hasPin, f) else f() })
             }
+            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
+                if (listOpen) {
+                    if (maxWidth > maxHeight) {
+                        Row(Modifier.fillMaxSize()) {
+                            Box(Modifier.weight(0.7f).fillMaxHeight()) { pageContent() }
+                            GrabbedPanel(Modifier.weight(0.3f).fillMaxHeight())
+                        }
+                    } else {
+                        Column(Modifier.fillMaxSize()) {
+                            Box(Modifier.weight(0.55f).fillMaxWidth()) { pageContent() }
+                            GrabbedPanel(Modifier.weight(0.45f).fillMaxWidth())
+                        }
+                    }
+                } else {
+                    Box(Modifier.fillMaxSize()) { pageContent() }
+                }
+            }
         }
 
         // ---- "⌄ bars": brings the hidden bars back
@@ -1567,105 +1771,38 @@ fun WebScreen(vm: MainViewModel, onLeave: () -> Unit = { vm.setTab(Tab.LIVE) }) 
             ) { Text("⌄ bars", fontSize = 12.sp, color = Color(0xFFCCCCCC), modifier = Modifier.padding(horizontal = 14.dp, vertical = 2.dp)) }
         }
 
-        // ---- 🎬 grabbed videos: this page first, then earlier pages (kept until you clear them)
-        if (listOpen) {
-            val cur = found.sortedWith(
-                compareBy<FoundVideo> { it.protectedDrm }
-                    .thenBy { testResults[it.key] == false } // failed tests sink to the bottom
-                    .thenByDescending { it.height }
-                    .thenBy { it.kind != "HLS" },
+        // ---- 🔎 scan progress: a small status pill while it runs in its hidden tab — the page itself stays usable.
+        if (scanning) {
+            Text(
+                "🔎 $scanStatus", fontSize = 12.sp, color = Color.White,
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = 8.dp)
+                    .background(Color(0xDD173A2A), RoundedCornerShape(10.dp))
+                    .border(1.dp, Color(0xFF2EE66B), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
             )
-            fun testAll() {
-                val targets = cur.filter { it.kind != "BLOB" && !it.protectedDrm }
-                if (targets.isEmpty()) return
-                testing = true
-                CoroutineScope(Dispatchers.IO).launch {
-                    targets.forEach { v ->
-                        val ok = runCatching {
-                            app.http.newCall(okhttp3.Request.Builder().url(v.url).header("Range", "bytes=0-1023").build())
-                                .execute().use { it.isSuccessful || it.code == 206 }
-                        }.getOrDefault(false)
-                        main.post { testResults[v.key] = ok }
-                    }
-                    main.post { testing = false }
-                }
-            }
-            val curKeys = cur.map { it.key }.toSet()
-            // Grouped by page, but the group itself is placed by its newest video — so whichever page you
-            // visited most recently always sits closest to the top, never buried under an older one.
-            val earlier = grabbed.filter { it.key !in curKeys }.groupBy { it.page }
-                .toList().sortedByDescending { (_, vids) -> vids.maxOf { it.at } }
-            val df = remember { java.text.SimpleDateFormat("d MMM HH:mm", java.util.Locale.getDefault()) }
-            @Composable
-            fun row(v: FoundVideo) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    FocusBox(onClick = { if (v.protectedDrm) act(v, 0) else choose = v }, modifier = Modifier.weight(1f)) {
-                        Row(Modifier.padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                v.quality, fontWeight = FontWeight.Bold, fontSize = 12.sp,
-                                color = if (v.height >= 1080) Color(0xFF00210B) else Color.White,
-                                modifier = Modifier.background(
-                                    when { v.height >= 1080 -> Color(0xFF2EE66B); v.height >= 720 -> Color(0xFF3D6FB8); else -> Color(0xFF555555) },
-                                    RoundedCornerShape(5.dp),
-                                ).padding(horizontal = 6.dp, vertical = 2.dp),
-                            )
-                            Column(Modifier.weight(1f).padding(start = 8.dp)) {
-                                Text(v.title.ifBlank { bestName() }.ifBlank { "Video" }, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(
-                                    "🕒 " + (if (v.at > 0) df.format(java.util.Date(v.at)) else "now") + " · " +
-                                        (if (v.protectedDrm) "only on the website" else v.info.ifBlank { v.kind }) +
-                                        (when (testResults[v.key]) { true -> " · ✓ tested"; false -> " · ✗ did not respond"; null -> "" }),
-                                    fontSize = 11.sp,
-                                    color = if (testResults[v.key] == false) Color(0xFFFF8A80) else Color(0xFFAAAAAA), maxLines = 1,
-                                )
-                            }
+        }
+        // ---- 🔎 scan results: just what this scan found, separate from the full Grabbed-videos list.
+        if (scanResultsOpen) {
+            androidx.compose.ui.window.Dialog(onDismissRequest = { scanResultsOpen = false }) {
+                Column(
+                    Modifier.background(MaterialTheme.colorScheme.surface, RoundedCornerShape(14.dp))
+                        .border(2.dp, Color(0xFF2EE66B), RoundedCornerShape(14.dp)).padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text("🔎 Scan found ${scanResults.size} stream" + if (scanResults.size == 1) "" else "s", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    Text("Tap one to play / download it.", fontSize = 12.sp, color = Color(0xFFAAAAAA))
+                    scanResults.forEach { v ->
+                        FocusBox(onClick = { scanResultsOpen = false; choose = v }, modifier = Modifier.fillMaxWidth()) {
+                            Text("[${v.kind}] " + v.info, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp))
                         }
                     }
-                    SmallButton("✕", { Grabbed.remove(v); found.removeAll { it.key == v.key } })
-                }
-            }
-            Column(
-                Modifier.align(Alignment.BottomCenter).blockTaps().fillMaxWidth().widthIn(max = 720.dp)
-                    .background(Color(0xCC15191F), RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
-                    .border(2.dp, Color(0xFF2EE66B), RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
-                    .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("🎬 Grabbed videos (${cur.size + earlier.sumOf { it.second.size }})", fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.weight(1f))
-                    if (cur.size > 1) SmallButton(if (testing) "🧪 Testing…" else "🧪 Test all", { if (!testing) testAll() })
-                    if (grabbed.isNotEmpty() || cur.isNotEmpty()) SmallButton("🗑 Clear all", { clearAsk = true })
-                    SmallButton("✕", { listOpen = false })
-                }
-                Text("Kept until you clear them · newest first · tap one → Play / Download & watch / Download", fontSize = 11.sp, color = Color(0xFFAAAAAA))
-                if (cur.size > 1) Text(
-                    "When a page offers several servers/qualities, 🧪 Test all checks which actually respond, so the working ones sort to the top.",
-                    fontSize = 11.sp, color = Color(0xFFAAAAAA),
-                )
-                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 380.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    item {
-                        Text("THIS PAGE" + (if (title.isNotBlank()) " · " + title.substringBefore(" » ") else ""), fontSize = 11.sp, color = Color(0xFF2EE66B),
-                            fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
-                        if (cur.isEmpty()) Text("No video found yet on this page — start the video, then look again.", fontSize = 12.sp, color = Color(0xFFAAAAAA))
-                    }
-                    itemsIndexed(cur) { _, v -> row(v) }
-                    earlier.forEach { (page, vids) ->
-                        item {
-                            FocusBox(onClick = { listOpen = false; go(page) }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
-                                Text("EARLIER · " + vids.first().title.ifBlank { "Video" } + " · " + (Uri.parse(page).host ?: "") + "  ›",
-                                    fontSize = 11.sp, color = Color(0xFF2EE66B), fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp))
-                            }
-                        }
-                        itemsIndexed(vids) { _, v -> row(v) }
-                    }
-                    if (earlier.isNotEmpty()) item {
-                        Text("⚠ Older links may have expired on the site — if one doesn't play, open its page again (tap the page name).",
-                            fontSize = 11.sp, color = Color(0xFFFFB74D), modifier = Modifier.padding(top = 6.dp))
+                    FocusBox(onClick = { scanResultsOpen = false }, modifier = Modifier.fillMaxWidth()) {
+                        Text("✕  Close", fontSize = 14.sp, color = Color(0xFFAAAAAA), modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
                     }
                 }
             }
         }
+
         if (clearAsk) {
             androidx.compose.ui.window.Dialog(onDismissRequest = { clearAsk = false }) {
                 Column(
