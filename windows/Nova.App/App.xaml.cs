@@ -29,6 +29,10 @@ namespace Nova.App
         public static PlaybackLog Report { get; private set; }
         public static string AppFolder { get; private set; }
 
+        private static CastRelay _castRelay;
+        /// <summary>📺 Cast to any TV: the small reverse-proxy reachable from the Wi-Fi, started the first time it's needed.</summary>
+        public static CastRelay CastRelay { get { return _castRelay ?? (_castRelay = new CastRelay()); } }
+
         private static System.Threading.Mutex _single;
         private static string[] _args = new string[0];
         private const string PipeName = "NovaIPTV-open";
@@ -81,6 +85,7 @@ namespace Nova.App
             NovaRecord.Init(() => Path.Combine(KnownFolders.NovaDownloads(Store.Settings), "Logs", "Live"));
             NovaRecord.Event("START", "Nova " + Brand.Version + " started");
             NovaConnector.Init(Store.DataFolder);
+            NovaCast.Init(Store);
             var api = new XtreamApi(() => Store.Settings.UserAgent);
             Catalog = new Catalog(api, Store);
             Catalog.IndexFolder = () => KnownFolders.Index(Store.Settings);

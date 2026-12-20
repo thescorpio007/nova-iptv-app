@@ -344,9 +344,17 @@ namespace Nova.Core
         public List<string> HealthLog { get; set; } = new List<string>();
         /// <summary>🔊 Volume boost kept for one channel / film, in % (by item key).</summary>
         public Dictionary<string, int> BoostFor { get; set; } = new Dictionary<string, int>();
+        /// <summary>This PC's permanent id for 📺 Cast to a device (so a Nova phone / box remembers this PC).</summary>
+        public string CastDeviceId { get; set; }
+        /// <summary>Nova devices paired with this PC for 📺 Cast to a device: id → name + shared secret (base64).</summary>
+        public Dictionary<string, CastPeer> CastPeers { get; set; } = new Dictionary<string, CastPeer>();
+        /// <summary>Last Nova device cast to (its id), tried first next time.</summary>
+        public string LastCastTv { get; set; }
 
         public UserState Fix()
         {
+            if (CastPeers == null) CastPeers = new Dictionary<string, CastPeer>();
+            if (string.IsNullOrEmpty(CastDeviceId)) CastDeviceId = Guid.NewGuid().ToString();
             Filter = (Filter ?? new FilterSettings()).Fix();
             if (StartTimes == null) StartTimes = new Dictionary<string, long>();
             if (BoostFor == null) BoostFor = new Dictionary<string, int>();
@@ -361,6 +369,13 @@ namespace Nova.Core
             if (AndroidExtras == null) AndroidExtras = new Dictionary<string, JObject>();
             return this;
         }
+    }
+
+    /// <summary>A Nova device (phone or box) paired for 📺 Cast to a device.</summary>
+    public class CastPeer
+    {
+        public string Name { get; set; }
+        public string Secret { get; set; }
     }
 
     /// <summary>Windows folders.</summary>

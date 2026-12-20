@@ -915,6 +915,14 @@ namespace Nova.App
         private void OnDownload(object sender, RoutedEventArgs e) { DownloadCurrent(); }
         private void OnExternal(object sender, RoutedEventArgs e) { OpenExternal(null); }
 
+        /// <summary>📺 Send what's playing now to another Nova device or a DLNA TV on the same Wi-Fi.</summary>
+        private void OnCast(object sender, RoutedEventArgs e)
+        {
+            var item = Current;
+            var pos = item.IsLive ? 0 : Math.Max(0, _mp.Time);
+            CastWindow.Open(this, item, pos);
+        }
+
         // ---------------------------------------------------------------- live guide
 
         private async void LoadGuide(PlayItem item)

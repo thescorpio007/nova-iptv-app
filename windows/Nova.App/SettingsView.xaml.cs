@@ -199,7 +199,8 @@ namespace Nova.App
             Title(g, "Accounts");
             _accounts = new StackPanel();
             g.Children.Add(_accounts);
-            Buttons(g, Btn("+  Add account", () => AccountDialog.Edit(Owner, null), true));
+            Buttons(g, Btn("+  Add account", () => AccountDialog.Edit(Owner, null), true),
+                Btn("🔎  Find my account…", () => AccountFinderWindow.Open(Owner)));
 
             Title(g, "Accounts link");
             _linkStatus = Hint(g, "");

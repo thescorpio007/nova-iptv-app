@@ -115,6 +115,7 @@
                         <Button Style="{StaticResource NovaButton}" Content="Aspect (Z)" Click="OnAspect" Focusable="False" Margin="0,4,8,0"/>
                         <Button Style="{StaticResource NovaButton}" Content="🔊 Boost · ☀ Brightness" Click="OnPictureSound" Focusable="False" Margin="0,4,8,0"/>
                         <Button x:Name="ExternalButton" Style="{StaticResource NovaButton}" Content="↗ External (E)" Click="OnExternal" Focusable="False" Margin="0,4,8,0"/>
+                        <Button x:Name="CastButton" Style="{StaticResource NovaButton}" Content="📺 Cast" Click="OnCast" Focusable="False" Margin="0,4,8,0"/>
                         <Button Style="{StaticResource NovaButton}" Content="Full screen (F)" Click="OnFullScreen" Focusable="False" Margin="0,4,8,0"/>
                         <Button Style="{StaticResource NovaButton}" Content="Close (Esc)" Click="OnCloseClick" Focusable="False" Margin="0,4,8,0"/>
                     </WrapPanel>
