@@ -68,6 +68,7 @@ object LocalShare {
         app = context.applicationContext
         Cast.init(app)
         Dlna.init(app)
+        CastRelay.init(client)
         http = client.newBuilder().connectTimeout(4, TimeUnit.SECONDS).readTimeout(8, TimeUnit.SECONDS).build()
         scope.launch {
             val s = runCatching { ServerSocket(PORT) }.getOrElse { runCatching { ServerSocket(0) }.getOrNull() } ?: return@launch
@@ -191,6 +192,12 @@ object LocalShare {
         if ((method == "GET" || method == "HEAD") && (path.startsWith("/media/") || path.startsWith("/dl/"))) {
             c.soTimeout = 0
             Cast.serveMedia(method, path, headers, c.getOutputStream())
+            return
+        }
+        // 🔁 A link relayed for a non-Nova TV (DLNA/Chromecast) — see CastRelay.
+        if ((method == "GET" || method == "HEAD") && path.startsWith("/relay/")) {
+            c.soTimeout = 0
+            CastRelay.serve(method, path, headers, c.getOutputStream())
             return
         }
         val bytes = ByteArray(length.coerceIn(0, 30_000_000))

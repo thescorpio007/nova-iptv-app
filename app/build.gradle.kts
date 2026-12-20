@@ -111,5 +111,8 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("com.google.zxing:core:3.5.3")
+    // 📺 Cast to ANY TV: Chromecast / "Chromecast built-in" (DLNA/UPnP needs no extra library — see UpnpCast.kt).
+    implementation("com.google.android.gms:play-services-cast-framework:21.3.0")
+    implementation("androidx.mediarouter:mediarouter:1.7.0")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.3")
 }

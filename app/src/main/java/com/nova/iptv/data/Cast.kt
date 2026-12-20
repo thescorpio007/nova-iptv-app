@@ -605,6 +605,29 @@ object Cast {
         return o to null
     }
 
+    /**
+     * 📺 Cast to ANY TV (not only other Nova devices): the plain, playable address for [item] — a provider
+     * link, a local phone file (already served by this phone), or a download — plus the headers it needs.
+     * Second = what went wrong. There's no "download there" option here: a generic TV has no Nova of its own
+     * to do that, so it always just plays.
+     */
+    fun resolveUrl(item: PlayItem): Pair<Pair<String, Map<String, String>>?, String?> {
+        val st = (app as NovaApp).storage
+        var url = item.url
+        if (url.startsWith("nova-dl://")) {
+            val d = item.downloadId?.let { com.nova.iptv.download.DownloadCenter.get(it) }?.takeIf { it.kind != "livebuffer" }
+            url = if (d != null && d.status == DownloadStatus.DONE && java.io.File(d.path).exists()) {
+                serve(d.path, item.title) ?: return null to "This phone has no Wi-Fi address — connect it to the same Wi-Fi as the TV."
+            } else {
+                d?.url?.takeIf { it.startsWith("http", true) } ?: return null to "This download has no link yet — try again once it starts."
+            }
+        }
+        if (item.isLocal) url = serve(url, item.title) ?: return null to "This phone has no Wi-Fi address — connect it to the same Wi-Fi as the TV."
+        val host = runCatching { Uri.parse(url).host }.getOrNull()
+        val headers = host?.let { st.linkHeaders(it) } ?: emptyMap()
+        return (url to headers) to null
+    }
+
     /** Phone side: the item waiting in the "📺 Play on TV" screen, and what to do on the phone once it is sent. */
     @Volatile var pending: PlayItem? = null
     @Volatile var pendingPos: Long = 0

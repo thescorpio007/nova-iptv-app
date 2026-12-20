@@ -60,6 +60,11 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Nova">
 
+        <!-- 📺 Cast to ANY TV: Chromecast / "Chromecast built-in" — Google's own shared default receiver, nothing Nova-specific registered. -->
+        <meta-data
+            android:name="com.google.android.gms.cast.framework.OPTIONS_PROVIDER_CLASS_NAME"
+            android:value="com.nova.iptv.data.NovaCastOptionsProvider" />
+
         <activity
             android:name=".ui.MainActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode"

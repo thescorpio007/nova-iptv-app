@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
 import android.provider.OpenableColumns
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -53,8 +54,12 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nova.iptv.data.Cast
+import com.nova.iptv.data.CastRelay
+import com.nova.iptv.data.GoogleCast
 import com.nova.iptv.data.SavedItem
+import com.nova.iptv.data.UpnpCast
 import com.nova.iptv.player.PlayItem
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -110,6 +115,9 @@ private fun CastPanel(item: PlayItem, positionMs: Long, onSent: ((Boolean) -> Un
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
     var tvs by remember { mutableStateOf<List<Cast.Tv>?>(null) }
+    var upnpTvs by remember { mutableStateOf<List<UpnpCast.Renderer>?>(null) }
+    var castTvs by remember { mutableStateOf<List<GoogleCast.Device>?>(null) }
+    var otherBusy by remember { mutableStateOf<String?>(null) }
     var round by remember { mutableIntStateOf(0) }
     var pairing by remember { mutableStateOf<Cast.Tv?>(null) }
     var code by remember { mutableStateOf("") }
@@ -158,10 +166,29 @@ private fun CastPanel(item: PlayItem, positionMs: Long, onSent: ((Boolean) -> Un
         }
     }
 
+    // 📺 Any TV on the Wi-Fi, not only other Nova devices: DLNA/UPnP renderers and Chromecast devices, searched
+    // alongside the Nova search so the whole list is ready at about the same time.
+    fun castToOther(label: String, perform: suspend (String) -> String?) {
+        if (otherBusy != null) return
+        otherBusy = label; message = null
+        scope.launch {
+            val (res, err) = Cast.resolveUrl(item)
+            if (res == null) { otherBusy = null; message = err; return@launch }
+            val (rawUrl, headers) = res
+            val url = CastRelay.wrap(rawUrl, headers) ?: rawUrl
+            val r = perform(url)
+            otherBusy = null
+            message = r ?: "▶ Sent to $label."
+        }
+    }
     LaunchedEffect(round) {
-        tvs = null
-        val list = Cast.findTvs(context)
-        tvs = list
+        tvs = null; upnpTvs = null; castTvs = null
+        coroutineScope {
+            launch { tvs = Cast.findTvs(context) }
+            launch { upnpTvs = runCatching { UpnpCast.discover(context) }.getOrDefault(emptyList()) }
+            launch { castTvs = runCatching { GoogleCast.discover(context) }.getOrDefault(emptyList()) }
+        }
+        val list = tvs.orEmpty()
         // One paired TV (or the last one used): send by itself after 10 s.
         if (list.firstOrNull()?.let { it.paired && it.receiving && (list.size == 1 || it.id == Cast.lastTv) } == true) countdown = 5
     }
@@ -248,6 +275,38 @@ private fun CastPanel(item: PlayItem, positionMs: Long, onSent: ((Boolean) -> Un
                         }
                     }
                 }
+                // 📺 Other TVs on this Wi-Fi: not Nova — DLNA/UPnP renderers, Chromecast devices, and a fallback
+                // to Android's own screen-mirroring picker. These always just play (no pairing, no Accept box —
+                // there's no Nova running on them to ask first), and there's no remote-control panel afterward.
+                Text("📺 Other TVs on this Wi-Fi:", fontSize = 13.sp, color = Color(0xFF9FB3E0))
+                val upnpList = upnpTvs
+                val castList = castTvs
+                if (upnpList == null || castList == null) {
+                    Text("Looking…", fontSize = 13.sp, color = Color(0xFF9FB3E0))
+                } else if (upnpList.isEmpty() && castList.isEmpty()) {
+                    Text("None found yet.", fontSize = 13.sp, color = Color(0xFF9FB3E0))
+                } else {
+                    LazyColumn(Modifier.heightIn(max = 180.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(upnpList, key = { "u:" + it.controlUrl }) { r ->
+                            OtherTvRow("📡  " + r.name, "DLNA", otherBusy == r.name) {
+                                castToOther(r.name) { url -> UpnpCast.cast(r, url, item.title, item.isLive) }
+                            }
+                        }
+                        items(castList, key = { "c:" + it.id }) { d ->
+                            OtherTvRow("📡  " + d.name, "Chromecast", otherBusy == d.name) {
+                                castToOther(d.name) { url -> GoogleCast.cast(context, d, url, item.title, item.isLive) }
+                            }
+                        }
+                    }
+                }
+                FocusBox(onClick = { runCatching { context.startActivity(Intent(Settings.ACTION_CAST_SETTINGS)) } }, modifier = Modifier.fillMaxWidth()) { f ->
+                    Text(
+                        "🖥  Mirror my screen instead (Android's own Cast picker)",
+                        modifier = Modifier.fillMaxWidth().background(if (f) Color.White else Color(0xFF1F3159), RoundedCornerShape(10.dp)).padding(horizontal = 14.dp, vertical = 10.dp),
+                        color = if (f) Color(0xFF0D2236) else Color.White, fontSize = 13.sp,
+                    )
+                }
+                Text("Whichever TV it is, it has no Nova of its own: it just plays, there's no \"Accept\" question and no remote-control panel afterward.", fontSize = 11.sp, color = Color(0xFF9FB3E0))
                 if (canChoose) {
                     Text("What should it do there? (you decide)", fontSize = 13.sp, color = Color(0xFF9FB3E0))
                     ChoiceLine("▶  Play now", effAction() == "play") { action = "play"; countdown = -1 }
@@ -272,6 +331,23 @@ private fun CastPanel(item: PlayItem, positionMs: Long, onSent: ((Boolean) -> Un
                     Column(Modifier.weight(1f)) { WideButton("Cancel") { countdown = -1; onClose() } }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun OtherTvRow(name: String, kind: String, busy: Boolean, onClick: () -> Unit) {
+    FocusBox(onClick = { if (!busy) onClick() }, modifier = Modifier.fillMaxWidth()) { f ->
+        Row(
+            Modifier.fillMaxWidth().background(if (f) Color.White else Color(0xFF1F3159), RoundedCornerShape(10.dp))
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(name, color = if (f) Color(0xFF0D2236) else Color.White, fontWeight = FontWeight.Bold, maxLines = 1)
+                Text(if (busy) "Sending…" else kind, fontSize = 12.sp, color = if (f) Color(0xFF33445A) else Color(0xFF9FB3E0))
+            }
+            if (busy) LinearProgressIndicator(Modifier.weight(0.4f))
         }
     }
 }
