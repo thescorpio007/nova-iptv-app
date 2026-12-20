@@ -68,7 +68,7 @@ object LocalShare {
         app = context.applicationContext
         Cast.init(app)
         Dlna.init(app)
-        CastRelay.init(client)
+        CastRelay.init(app, client)
         http = client.newBuilder().connectTimeout(4, TimeUnit.SECONDS).readTimeout(8, TimeUnit.SECONDS).build()
         scope.launch {
             val s = runCatching { ServerSocket(PORT) }.getOrElse { runCatching { ServerSocket(0) }.getOrNull() } ?: return@launch

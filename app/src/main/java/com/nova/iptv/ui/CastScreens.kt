@@ -168,15 +168,15 @@ private fun CastPanel(item: PlayItem, positionMs: Long, onSent: ((Boolean) -> Un
     }
 
     // 📺 Any TV on the Wi-Fi, not only other Nova devices: DLNA/UPnP renderers and Chromecast devices, searched
-    // alongside the Nova search so the whole list is ready at about the same time.
-    fun castToOther(label: String, perform: suspend (String) -> String?) {
+    // alongside the Nova search so the whole list is ready at about the same time. A live channel is fed from
+    // Nova's own saved buffer and a film/series not yet on the phone from Nova's own download — see
+    // CastRelay.wrapForOtherTv — so a brief provider hiccup never reaches the TV directly.
+    fun castToOther(label: String, continuousLive: Boolean, perform: suspend (String) -> String?) {
         if (otherBusy != null) return
         otherBusy = label; message = null
         scope.launch {
-            val (res, err) = Cast.resolveUrl(item)
-            if (res == null) { otherBusy = null; message = err; return@launch }
-            val (rawUrl, headers) = res
-            val url = CastRelay.wrap(rawUrl, headers) ?: rawUrl
+            val (url, err) = CastRelay.wrapForOtherTv(context, item, continuousLive)
+            if (url == null) { otherBusy = null; message = err; return@launch }
             val r = perform(url)
             otherBusy = null
             message = r ?: "▶ Sent to $label."
@@ -298,13 +298,13 @@ private fun CastPanel(item: PlayItem, positionMs: Long, onSent: ((Boolean) -> Un
                         items(upnpList, key = { "u:" + it.controlUrl }) { r ->
                             OtherTvRow("📡  " + r.name, "DLNA", otherBusy == r.name) {
                                 confirmLabel = r.name
-                                confirmAction = { castToOther(r.name) { url -> UpnpCast.cast(r, url, item.title, item.isLive) } }
+                                confirmAction = { castToOther(r.name, continuousLive = true) { url -> UpnpCast.cast(r, url, item.title, item.isLive) } }
                             }
                         }
                         items(castList, key = { "c:" + it.id }) { d ->
                             OtherTvRow("📡  " + d.name, "Chromecast", otherBusy == d.name) {
                                 confirmLabel = d.name
-                                confirmAction = { castToOther(d.name) { url -> GoogleCast.cast(context, d, url, item.title, item.isLive) } }
+                                confirmAction = { castToOther(d.name, continuousLive = false) { url -> GoogleCast.cast(context, d, url, item.title, item.isLive) } }
                             }
                         }
                     }
