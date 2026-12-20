@@ -5130,8 +5130,10 @@ class PlayerActivity : ComponentActivity() {
         handler.removeCallbacksAndMessages(null)
         epgJob?.cancel()
         // 📼 Back (leaving the player): the hidden live files are deleted. Destroyed in the background: kept.
+        // Exception: a buffer currently being cast to another TV (castHolds) is never deleted from here — the
+        // TV's own picture must never depend on this phone's screen or player staying open.
         if (isFinishing) LiveBuffer.playerHolds = null
-        if (isFinishing && !keepLive) LiveBuffer.stop(this)
+        if (isFinishing && !keepLive && LiveBuffer.castHolds != LiveBuffer.current?.id) LiveBuffer.stop(this)
         if (isFinishing) keepFilmIfWanted(current)
         if (Recorder.isRecording) Recorder.stop()
         player?.release()

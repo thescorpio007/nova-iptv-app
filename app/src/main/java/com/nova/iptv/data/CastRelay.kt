@@ -246,6 +246,9 @@ object CastRelay {
     }
 
     private fun serveLiveBuffer(id: String, headers: ByteArray, out: OutputStream) {
+        // 🛡 While a TV is reading this buffer, closing the local player (even leaving it, not just pausing it)
+        // must never delete it out from under the TV — see the matching check in PlayerActivity.onDestroy().
+        LiveBuffer.castHolds = id
         var next = -1
         var sent = 0L
         val t0 = System.currentTimeMillis()
@@ -299,6 +302,7 @@ object CastRelay {
             }
         } catch (_: java.io.IOException) {
         } finally {
+            if (LiveBuffer.castHolds == id) LiveBuffer.castHolds = null
             val app = appCtxOrNull()
             if (app != null && LiveBuffer.current?.id == id && LiveBuffer.playerHolds != id) runCatching { LiveBuffer.stop(app) }
         }

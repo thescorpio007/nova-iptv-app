@@ -41,6 +41,9 @@ object LiveBuffer {
         private set
     /** The buffer Nova's own player is watching now (an external-player feed of the same buffer must not delete it). */
     @Volatile var playerHolds: String? = null
+    /** The buffer being cast to another TV right now (set by CastRelay) — closing the player on THIS phone,
+     * live or paused, must never delete a buffer still being fed to a TV elsewhere. */
+    @Volatile var castHolds: String? = null
     /** Seconds of the oldest parts already deleted (the player's window starts after them). */
     @Volatile var droppedSec = 0.0
     @Volatile var savedSec = 0.0

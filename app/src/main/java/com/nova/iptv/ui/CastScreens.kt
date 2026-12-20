@@ -117,6 +117,10 @@ private fun CastPanel(item: PlayItem, positionMs: Long, onSent: ((Boolean) -> Un
     var upnpTvs by remember { mutableStateOf<List<UpnpCast.Renderer>?>(null) }
     var castTvs by remember { mutableStateOf<List<GoogleCast.Device>?>(null) }
     var otherBusy by remember { mutableStateOf<String?>(null) }
+    // 📶 The name last cast to (DLNA/Chromecast), kept after it starts so the speed line below can keep showing
+    // it — the cast itself keeps running in the background regardless of this popup or this phone's own player.
+    var otherActive by remember { mutableStateOf<String?>(null) }
+    var otherUpSpeed by remember { mutableStateOf(-1L) }
     var round by remember { mutableIntStateOf(0) }
     var pairing by remember { mutableStateOf<Cast.Tv?>(null) }
     var code by remember { mutableStateOf("") }
@@ -183,7 +187,17 @@ private fun CastPanel(item: PlayItem, positionMs: Long, onSent: ((Boolean) -> Un
             if (url == null) { otherBusy = null; message = err; return@launch }
             val r = perform(url)
             otherBusy = null
+            if (r == null) otherActive = label
             message = r ?: "▶ Sent to $label."
+        }
+    }
+    // 📶 This phone's upload speed while something is actively being cast to an Other TV (same reading used for
+    // the Nova-to-Nova speed line below) — keeps updating even after this popup would otherwise sit idle.
+    LaunchedEffect(otherActive) {
+        if (otherActive == null) { otherUpSpeed = -1L; return@LaunchedEffect }
+        while (otherActive != null) {
+            com.nova.iptv.data.NetMeter.speeds()?.let { (_, up) -> otherUpSpeed = up }
+            delay(2000)
         }
     }
     LaunchedEffect(round) {
@@ -336,10 +350,23 @@ private fun CastPanel(item: PlayItem, positionMs: Long, onSent: ((Boolean) -> Un
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 waitingFor?.let { Text("Waiting for $it to accept… (about 5 s)", fontSize = 13.sp, color = Color(0xFFFFD27A)) }
                 message?.let { Text(it, color = Color(0xFFFFB4A8), fontSize = 13.sp) }
+                // 📶 Live while an Other-TV cast is running — same reading the paired-device screen shows, so it
+                // keeps updating here too for as long as this phone is actually sending something to a TV.
+                if (otherActive != null && otherUpSpeed >= 0) {
+                    val slow = com.nova.iptv.data.NetMeter.LOW
+                    val low = otherUpSpeed < slow
+                    Text(
+                        "⬆ This phone → $otherActive: ${com.nova.iptv.data.NetMeter.mb(otherUpSpeed)}" + (if (low) " — slow, the picture may stop" else ""),
+                        fontSize = 13.sp, color = if (low) Color(0xFFFFB86B) else Color(0xFF9FB3E0),
+                    )
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Column(Modifier.weight(1f)) {
                         WideButton("⟳ Search again") { round++ }
                     }
+                    // "Done" never stops a cast already sent — it only closes this screen; the TV keeps playing
+                    // from Nova's own buffer/download in the background regardless of what happens on this phone.
+                    Column(Modifier.weight(1f)) { WideButton("Done") { onClose() } }
                     Column(Modifier.weight(1f)) { WideButton("Cancel") { onClose() } }
                 }
             }
