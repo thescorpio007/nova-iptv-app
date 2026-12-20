@@ -867,9 +867,11 @@ fun WatchdogSettings(vm: MainViewModel) {
                 if (remember(version) { storage.watchdogOtherAccount }) "on" else "off",
             ) { storage.watchdogOtherAccount = it == "on"; version++ }
             Text("Note on screen when it acts", fontWeight = FontWeight.Medium)
-            ChoiceRow(listOf("on" to "Show", "off" to "Hide"), if (remember(version) { storage.watchdogNotes }) "on" else "off") {
+            ChoiceRow(listOf("on" to "Show", "off" to "Hide (default)"), if (remember(version) { storage.watchdogNotes }) "on" else "off") {
                 storage.watchdogNotes = it == "on"; version++
             }
+            Hint("Off by default: repairs still happen exactly as set above, Nova just stays silent about it on the live picture " +
+                "(no orange 🔧 notice, no toast) — everything still goes into the Stream health log below.")
         }
         OutlinedButton(onClick = { showLog = true }) { Text("Stream health log (${storage.healthLog.size})") }
     }
@@ -1753,8 +1755,8 @@ fun CatWatchCard() {
         Text("CATWATCH", fontWeight = FontWeight.Medium)
         ChoiceRow(listOf("on" to "On", "off" to "Off (default · switched off at every update)"), if (on) "on" else "off") { on = it == "on"; C.setOn(context, on) }
         Text("Show a small note when it skips", fontWeight = FontWeight.Medium)
-        Hint("A note at the top right for 3 s: \"🐈 skipped 0.8 s (damaged part)\".")
-        ChoiceRow(listOf("yes" to "Yes", "no" to "No"), if (note) "yes" else "no") { note = it == "yes"; C.setNote(context, note) }
+        Hint("A note at the top right for 3 s: \"🐈 skipped 0.8 s (damaged part)\". Off by default — silent on the live picture either way.")
+        ChoiceRow(listOf("yes" to "Yes", "no" to "No (default)"), if (note) "yes" else "no") { note = it == "yes"; C.setNote(context, note) }
         Hint("Today: $today")
     }
 }

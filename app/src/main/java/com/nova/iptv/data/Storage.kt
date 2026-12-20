@@ -294,9 +294,9 @@ class Storage(context: Context) {
         get() = prefs.getBoolean("watchdog_other_account", true)
         set(value) = prefs.edit().putBoolean("watchdog_other_account", value).apply()
 
-    /** Show a small note on screen when the watchdog acts. */
+    /** Show a small note on screen when the watchdog acts (also gates the orange 🔧 repair badge). Silent by default. */
     var watchdogNotes: Boolean
-        get() = prefs.getBoolean("watchdog_notes", true)
+        get() = prefs.getBoolean("watchdog_notes", false)
         set(value) = prefs.edit().putBoolean("watchdog_notes", value).apply()
 
     /** Last 50 watchdog events, newest first ("time|channel|problem|action"). */

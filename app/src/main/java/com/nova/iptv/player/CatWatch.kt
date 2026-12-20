@@ -285,7 +285,7 @@ class CatWatch {
             if (p.getInt("forcedOffBuild", 0) != build) p.edit().putBoolean("on", false).putInt("forcedOffBuild", build).apply()
         }
         fun setOn(c: Context, v: Boolean) = prefs(c).edit().putBoolean("on", v).apply()
-        fun note(c: Context): Boolean = prefs(c).getBoolean("note", true)
+        fun note(c: Context): Boolean = prefs(c).getBoolean("note", false)
         fun setNote(c: Context, v: Boolean) = prefs(c).edit().putBoolean("note", v).apply()
 
         /** Today's tally: found ahead, skipped, seconds skipped (list), jumps to live. */

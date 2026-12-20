@@ -4384,8 +4384,10 @@ class PlayerActivity : ComponentActivity() {
     private var speedBadge: TextView? = null
     private val hideRecoveryTask = Runnable { recoveryBadge?.visibility = View.GONE }
 
-    /** 🔧 Orange notice at the top: Nova repaired something by itself (shown for 10 s). */
+    /** 🔧 Orange notice at the top: Nova repaired something by itself (shown for 10 s). Silent unless "Note on screen
+     * when it acts" is on — off by default, so a repair is never shown on the live picture unless you ask for it. */
     private fun showRecovery(text: String) {
+        if (!app.storage.watchdogNotes) return
         val b = recoveryBadge ?: return
         b.text = "🔧 $text"
         b.visibility = View.VISIBLE
