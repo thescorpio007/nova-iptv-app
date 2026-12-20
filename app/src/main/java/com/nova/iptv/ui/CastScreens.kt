@@ -156,7 +156,7 @@ private fun CastPanel(item: PlayItem, positionMs: Long, onSent: ((Boolean) -> Un
             waitingFor = null
             when (r) {
                 "ok", "ok-hidden" -> {
-                    if (payload.optBoolean("stream")) CastService.start(context)
+                    if (payload.optBoolean("stream")) CastService.start(context, CastService.Active.Nova(tv), item.title, item.isLive)
                     hiddenNote = r == "ok-hidden"
                     playingOn = tv
                     if (effAction() != "download") onSent?.invoke(stopPhone)
@@ -178,10 +178,10 @@ private fun CastPanel(item: PlayItem, positionMs: Long, onSent: ((Boolean) -> Un
     // is started alongside it: the same foreground-service + Wi-Fi lock + wake lock already used for Nova-to-Nova
     // streaming, so the phone's own small server answering the TV isn't frozen or throttled once the screen
     // locks or Nova goes to the background — it self-stops after the TV stops reading for 20 minutes.
-    fun castToOther(label: String, continuousLive: Boolean, perform: suspend (String) -> String?) {
+    fun castToOther(label: String, continuousLive: Boolean, active: CastService.Active, perform: suspend (String) -> String?) {
         if (otherBusy != null) return
         otherBusy = label; message = null
-        if ((context.applicationContext as com.nova.iptv.NovaApp).storage.castKeepAwake) CastService.start(context)
+        if ((context.applicationContext as com.nova.iptv.NovaApp).storage.castKeepAwake) CastService.start(context, active, item.title, item.isLive)
         scope.launch {
             val (url, err) = CastRelay.wrapForOtherTv(context, item, continuousLive)
             if (url == null) { otherBusy = null; message = err; return@launch }
@@ -316,13 +316,13 @@ private fun CastPanel(item: PlayItem, positionMs: Long, onSent: ((Boolean) -> Un
                         items(upnpList, key = { "u:" + it.controlUrl }) { r ->
                             OtherTvRow("📡  " + r.name, "DLNA", otherBusy == r.name) {
                                 confirmLabel = r.name
-                                confirmAction = { castToOther(r.name, continuousLive = true) { url -> UpnpCast.cast(r, url, item.title, item.isLive) } }
+                                confirmAction = { castToOther(r.name, continuousLive = true, CastService.Active.Dlna(r)) { url -> UpnpCast.cast(r, url, item.title, item.isLive) } }
                             }
                         }
                         items(castList, key = { "c:" + it.id }) { d ->
                             OtherTvRow("📡  " + d.name, "Chromecast", otherBusy == d.name) {
                                 confirmLabel = d.name
-                                confirmAction = { castToOther(d.name, continuousLive = false) { url -> GoogleCast.cast(context, d, url, item.title, item.isLive) } }
+                                confirmAction = { castToOther(d.name, continuousLive = false, CastService.Active.Chromecast) { url -> GoogleCast.cast(context, d, url, item.title, item.isLive) } }
                             }
                         }
                     }
@@ -617,38 +617,121 @@ class ConnectorAskActivity : ComponentActivity() {
     }
 }
 
-/** Phone: keeps the phone serving a video to the TV while its screen is off (notification with ■ Stop). */
+/**
+ * Phone: keeps the phone serving a video to the TV while its screen is off, with Pause / ⏮30s / 30s⏭ / ■ Stop
+ * right in the notification — these reach the TV directly, the same as the in-app remote panel: Nova-to-Nova
+ * over its own control channel ([Cast.control]), an Other TV over DLNA ([UpnpCast]) or Chromecast ([GoogleCast]).
+ * The notification also shows this phone's current upload speed to the TV, refreshed every few seconds.
+ */
 class CastService : Service() {
+    /** Which TV this notification's buttons act on, and how to reach it. */
+    sealed class Active {
+        data class Nova(val tv: Cast.Tv) : Active()
+        data class Dlna(val renderer: UpnpCast.Renderer) : Active()
+        object Chromecast : Active()
+    }
+
     private var wifiLock: android.net.wifi.WifiManager.WifiLock? = null
     private var wake: android.os.PowerManager.WakeLock? = null
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())
-    private val check = object : Runnable {
+    private val job = kotlinx.coroutines.SupervisorJob()
+    private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO + job)
+    @Volatile private var playing = true
+    @Volatile private var lastPos: Long? = null
+    @Volatile private var lastDur: Long? = null
+
+    private val tick = object : Runnable {
         override fun run() {
             // Nothing read by the TV for 20 minutes: stop.
             if (System.currentTimeMillis() - Cast.lastServed > 20 * 60_000L) { stopSelf(); return }
+            refresh()
             handler.postDelayed(this, 60_000)
+        }
+    }
+    private val refreshNow = object : Runnable {
+        override fun run() { refresh(); handler.postDelayed(this, 4000) }
+    }
+
+    private fun refresh() {
+        val a = active ?: run { rebuildNotification(); return }
+        scope.launch {
+            val p = when (a) {
+                is Active.Nova -> runCatching { Cast.status(a.tv) }.getOrNull()
+                    ?.takeIf { !it.optBoolean("idle") }?.let { Triple(it.optLong("pos"), it.optLong("dur"), it.optBoolean("playing", true)) }
+                is Active.Dlna -> runCatching { UpnpCast.position(a.renderer) }.getOrNull()?.let { Triple(it.posMs, it.durMs, it.playing) }
+                Active.Chromecast -> runCatching { GoogleCast.position(this@CastService) }.getOrNull()?.let { Triple(it.posMs, it.durMs, it.playing) }
+            }
+            if (p != null) { playing = p.third; lastPos = p.first; lastDur = p.second }
+            handler.post { rebuildNotification() }
+        }
+    }
+
+    private fun pendingAction(code: String, id: Int): PendingIntent =
+        PendingIntent.getService(this, id, Intent(this, CastService::class.java).setAction(code),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+
+    private fun rebuildNotification() {
+        if (Build.VERSION.SDK_INT >= 26) {
+            getSystemService(NotificationManager::class.java)
+                .createNotificationChannel(NotificationChannel(CHANNEL, "Play on TV", NotificationManager.IMPORTANCE_LOW))
+        }
+        val up = com.nova.iptv.data.NetMeter.speeds()?.second ?: -1L
+        val speedTxt = if (up >= 0) " · ⬆ ${com.nova.iptv.data.NetMeter.mb(up)}" else ""
+        val dur = lastDur
+        val posTxt = if (!isLive && dur != null && dur > 0) " · " + clock(lastPos ?: 0) + " / " + clock(dur) else ""
+        val b = NotificationCompat.Builder(this, CHANNEL)
+            .setSmallIcon(android.R.drawable.ic_media_play)
+            .setContentTitle(if (title.isNotBlank()) "📡 $title" else "📡 Streaming to the TV")
+            .setContentText(("Keep the phone on this Wi-Fi" + posTxt + speedTxt))
+            .setOngoing(true)
+        if (active != null) {
+            b.addAction(0, if (playing) "⏸ Pause" else "▶ Play", pendingAction(ACTION_TOGGLE, 2))
+            if (!isLive) {
+                b.addAction(0, "⏮ 30s", pendingAction(ACTION_BACK, 3))
+                b.addAction(0, "30s ⏭", pendingAction(ACTION_FWD, 4))
+            }
+        }
+        b.addAction(0, "■ Stop", pendingAction(ACTION_STOP, 1))
+        ServiceCompat.startForeground(this, 77, b.build(),
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0)
+    }
+
+    /** Sends one of "toggle" / "seek:±ms" / "stop" to whichever TV is active, however it needs to be reached. */
+    private fun sendControl(cmd: String) {
+        val a = active ?: return
+        scope.launch {
+            when (a) {
+                is Active.Nova -> runCatching { Cast.control(a.tv, cmd) }
+                is Active.Dlna -> when {
+                    cmd == "stop" -> runCatching { UpnpCast.stop(a.renderer) }
+                    cmd == "toggle" -> runCatching { if (playing) UpnpCast.pause(a.renderer) else UpnpCast.resume(a.renderer) }
+                    cmd.startsWith("seek:") -> runCatching { UpnpCast.seekBy(a.renderer, cmd.removePrefix("seek:").toLong()) }
+                }
+                Active.Chromecast -> when {
+                    cmd == "stop" -> GoogleCast.stop(this@CastService)
+                    cmd == "toggle" -> if (playing) GoogleCast.pause(this@CastService) else GoogleCast.resume(this@CastService)
+                    cmd.startsWith("seek:") -> GoogleCast.seekBy(this@CastService, cmd.removePrefix("seek:").toLong())
+                }
+            }
+            handler.postDelayed({ refresh() }, 500)
         }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) { stopSelf(); return START_NOT_STICKY }
-        if (Build.VERSION.SDK_INT >= 26) {
-            getSystemService(NotificationManager::class.java)
-                .createNotificationChannel(NotificationChannel(CHANNEL, "Play on TV", NotificationManager.IMPORTANCE_LOW))
+        when (intent?.action) {
+            ACTION_STOP -> { sendControl("stop"); stopSelf(); return START_NOT_STICKY }
+            ACTION_TOGGLE -> { playing = !playing; sendControl("toggle") }
+            ACTION_BACK -> sendControl("seek:-30000")
+            ACTION_FWD -> sendControl("seek:30000")
+            else -> {
+                // A fresh start: [start] already set the companion's active/title/isLive just before this intent
+                // was sent (Cast.Tv / UpnpCast.Renderer aren't worth making Parcelable just to ride the Intent).
+                playing = true; lastPos = null; lastDur = null
+            }
         }
-        val stop = PendingIntent.getService(this, 1, Intent(this, CastService::class.java).setAction(ACTION_STOP),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val n = NotificationCompat.Builder(this, CHANNEL)
-            .setSmallIcon(android.R.drawable.ic_media_play)
-            .setContentTitle("📡 Streaming to the TV")
-            .setContentText("Keep the phone on this Wi-Fi")
-            .setOngoing(true)
-            .addAction(0, "■ Stop", stop)
-            .build()
-        ServiceCompat.startForeground(this, 77, n,
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0)
+        rebuildNotification()
         if (wifiLock == null) {
             @Suppress("DEPRECATION")
             wifiLock = (applicationContext.getSystemService(Context.WIFI_SERVICE) as? android.net.wifi.WifiManager)
@@ -658,23 +741,39 @@ class CastService : Service() {
         }
         Cast.streaming.value = true
         Cast.lastServed = System.currentTimeMillis()
-        handler.removeCallbacks(check)
-        handler.postDelayed(check, 60_000)
+        handler.removeCallbacks(tick); handler.removeCallbacks(refreshNow)
+        handler.postDelayed(tick, 60_000)
+        handler.postDelayed(refreshNow, 4000)
         return START_NOT_STICKY
     }
 
     override fun onDestroy() {
-        handler.removeCallbacks(check)
+        handler.removeCallbacks(tick); handler.removeCallbacks(refreshNow)
+        job.cancel()
         runCatching { wifiLock?.release() }
         runCatching { if (wake?.isHeld == true) wake?.release() }
         Cast.streaming.value = false
+        active = null
         super.onDestroy()
     }
 
     companion object {
         private const val CHANNEL = "cast"
         private const val ACTION_STOP = "stop"
-        fun start(context: Context) = runCatching { ContextCompat.startForegroundService(context, Intent(context, CastService::class.java)) }
+        private const val ACTION_TOGGLE = "toggle"
+        private const val ACTION_BACK = "back"
+        private const val ACTION_FWD = "fwd"
+        // Held here rather than ridden on the Intent (Cast.Tv / UpnpCast.Renderer aren't Parcelable).
+        @Volatile private var active: Active? = null
+        @Volatile private var title: String = ""
+        @Volatile private var isLive: Boolean = false
+
+        fun start(context: Context, active: Active?, title: String, isLive: Boolean) {
+            CastService.active = active
+            CastService.title = title
+            CastService.isLive = isLive
+            runCatching { ContextCompat.startForegroundService(context, Intent(context, CastService::class.java)) }
+        }
         fun stop(context: Context) = runCatching { context.stopService(Intent(context, CastService::class.java)) }
     }
 }

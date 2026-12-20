@@ -83,7 +83,8 @@ object UpnpCast {
     private fun unescape(s: String) = s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&")
     private fun esc(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
 
-    private fun soap(controlUrl: String, action: String, args: String): Boolean = runCatching {
+    /** Calls an AVTransport action; the response body (even empty) on success, null on failure. */
+    private fun soapCall(controlUrl: String, action: String, args: String): String? = runCatching {
         val body = "<?xml version=\"1.0\" encoding=\"utf-8\"?><s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\" " +
             "s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\"><s:Body>" +
             "<u:$action xmlns:u=\"urn:schemas-upnp-org:service:AVTransport:1\"><InstanceID>0</InstanceID>$args</u:$action>" +
@@ -93,8 +94,52 @@ object UpnpCast {
             .addHeader("Content-Type", "text/xml; charset=\"utf-8\"")
             .post(body.toRequestBody("text/xml; charset=\"utf-8\"".toMediaType()))
             .build()
-        http.newCall(req).execute().use { it.isSuccessful }
-    }.getOrDefault(false)
+        http.newCall(req).execute().use { r -> if (r.isSuccessful) r.body?.string().orEmpty() else null }
+    }.getOrNull()
+
+    private fun soap(controlUrl: String, action: String, args: String): Boolean = soapCall(controlUrl, action, args) != null
+
+    /** "H:MM:SS(.mmm)" (UPnP's own time format) → milliseconds. */
+    private fun parseTime(s: String): Long {
+        val main = s.substringBefore('.')
+        val parts = main.split(':').map { it.toLongOrNull() ?: 0L }
+        return when (parts.size) {
+            3 -> (parts[0] * 3600 + parts[1] * 60 + parts[2]) * 1000
+            2 -> (parts[0] * 60 + parts[1]) * 1000
+            else -> 0L
+        }
+    }
+
+    private fun fmtTime(ms: Long): String {
+        val t = (ms / 1000).coerceAtLeast(0)
+        return "%d:%02d:%02d".format(t / 3600, t % 3600 / 60, t % 60)
+    }
+
+    /** What the renderer reports right now: position, duration, playing — null if it won't answer. */
+    data class Position(val posMs: Long, val durMs: Long, val playing: Boolean)
+
+    /** 📡 TV remote, from the notification: pause / resume / stop / seek ±, and the TV's own position — the
+     * same standard AVTransport actions as [cast]'s Play/SetAVTransportURI, the other half of the same call. */
+    suspend fun position(renderer: Renderer): Position? = withContext(Dispatchers.IO) {
+        val posXml = soapCall(renderer.controlUrl, "GetPositionInfo", "") ?: return@withContext null
+        val transXml = soapCall(renderer.controlUrl, "GetTransportInfo", "")
+        val pos = Regex("<RelTime>(.*?)</RelTime>").find(posXml)?.groupValues?.get(1)?.let { parseTime(it) } ?: 0L
+        val dur = Regex("<TrackDuration>(.*?)</TrackDuration>").find(posXml)?.groupValues?.get(1)?.let { parseTime(it) } ?: 0L
+        val state = transXml?.let { Regex("<CurrentTransportState>(.*?)</CurrentTransportState>").find(it)?.groupValues?.get(1) }
+        Position(pos, dur, state != "PAUSED_PLAYBACK")
+    }
+
+    suspend fun pause(renderer: Renderer): Boolean = withContext(Dispatchers.IO) { soap(renderer.controlUrl, "Pause", "") }
+    suspend fun resume(renderer: Renderer): Boolean = withContext(Dispatchers.IO) { soap(renderer.controlUrl, "Play", "<Speed>1</Speed>") }
+    suspend fun stop(renderer: Renderer): Boolean = withContext(Dispatchers.IO) { soap(renderer.controlUrl, "Stop", "") }
+
+    /** Seeks by [deltaMs] from wherever it is now (reads the position first — AVTransport's own Seek takes an
+     * absolute track position, not an offset, despite its REL_TIME unit name). */
+    suspend fun seekBy(renderer: Renderer, deltaMs: Long): Boolean = withContext(Dispatchers.IO) {
+        val p = position(renderer) ?: return@withContext false
+        val target = (p.posMs + deltaMs).coerceIn(0, if (p.durMs > 0) p.durMs else Long.MAX_VALUE / 2)
+        soap(renderer.controlUrl, "Seek", "<Unit>REL_TIME</Unit><Target>${fmtTime(target)}</Target>")
+    }
 
     /** Sends [url] (already a plain address — wrap it through [CastRelay] first if it needs headers) and starts play. Null = ok, else what went wrong. */
     suspend fun cast(renderer: Renderer, url: String, title: String, live: Boolean): String? = withContext(Dispatchers.IO) {

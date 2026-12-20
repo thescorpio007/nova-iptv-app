@@ -73,6 +73,32 @@ object GoogleCast {
         android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ finish("Couldn't connect to “${device.name}”.") }, 15_000)
     }
 
+    // ------------------------------------------------------------------ 📡 TV remote, from the notification
+
+    data class Position(val posMs: Long, val durMs: Long, val playing: Boolean)
+
+    private fun client(context: Context) =
+        runCatching { CastContext.getSharedInstance(context).sessionManager.currentCastSession?.remoteMediaClient }.getOrNull()
+
+    /** The Chromecast session's own position/duration/playing state right now, or null if nothing is connected. */
+    fun position(context: Context): Position? {
+        val c = client(context) ?: return null
+        val playing = c.isPlaying || runCatching { c.playerState }.getOrNull() == com.google.android.gms.cast.MediaStatus.PLAYER_STATE_BUFFERING
+        val dur = runCatching { c.streamDuration }.getOrDefault(-1L).coerceAtLeast(0L)
+        return Position(c.approximateStreamPosition.coerceAtLeast(0L), dur, playing)
+    }
+
+    fun pause(context: Context) { runCatching { client(context)?.pause() } }
+    fun resume(context: Context) { runCatching { client(context)?.play() } }
+    fun stop(context: Context) { runCatching { client(context)?.stop() } }
+
+    /** Seeks by [deltaMs] from wherever it is now. */
+    fun seekBy(context: Context, deltaMs: Long) {
+        val c = client(context) ?: return
+        val target = (c.approximateStreamPosition + deltaMs).coerceAtLeast(0L)
+        runCatching { c.seek(com.google.android.gms.cast.MediaSeekOptions.Builder().setPosition(target).build()) }
+    }
+
     private fun load(session: CastSession, url: String, title: String, live: Boolean, done: (String?) -> Unit) {
         val mime = when (url.substringBefore('?').substringAfterLast('.', "").lowercase()) {
             "m3u8" -> "application/x-mpegurl"; "mkv" -> "video/x-matroska"; else -> "video/mp4"
