@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -75,10 +76,17 @@ internal fun WideButton(label: String, primary: Boolean = false, onClick: () -> 
 
 @Composable
 internal fun Panel(content: @Composable () -> Unit) {
+    // 📜 Every popup built from this (Send to a device, Send bookmarks, …) can hold more than fits a short
+    // screen — it now scrolls, with a draggable bar on both edges, instead of quietly cutting off whatever
+    // doesn't fit (the bottom buttons, in particular, were getting pushed off-screen with no way to reach them).
+    val scroll = androidx.compose.foundation.rememberScrollState()
     Column(
         Modifier.padding(horizontal = 14.dp).widthIn(max = if (wide()) 760.dp else 560.dp).fillMaxWidth()
+            .heightIn(max = 620.dp)
             .background(Color(0xFF16264A), RoundedCornerShape(16.dp))
             .border(2.dp, GREEN, RoundedCornerShape(16.dp))
+            .scrollBar(scroll).scrollBarLeft(scroll)
+            .verticalScroll(scroll)
             .padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) { content() }

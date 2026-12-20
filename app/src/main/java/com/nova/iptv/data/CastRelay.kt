@@ -58,6 +58,47 @@ object CastRelay {
 
     private fun newToken() = UUID.randomUUID().toString().replace("-", "")
 
+    // 🔋 Casting to another TV means this phone's own small server has to keep answering requests for as long
+    // as the TV is watching — if the screen locks or Nova goes to the background, Android's own battery/Doze
+    // management can throttle that background network activity and quietly cut the TV's feed. A partial wake
+    // lock, held for as long as at least one such connection is being served, keeps the CPU (not the screen)
+    // awake through that. Reference-counted by hand since more than one "other TV" connection can overlap.
+    @Volatile private var wakeLock: android.os.PowerManager.WakeLock? = null
+    private var wakeCount = 0
+    private val wakeGuard = Any()
+
+    private fun wakeAcquire() {
+        val app = appCtx ?: return
+        if (!app.storage.castKeepAwake) return
+        synchronized(wakeGuard) {
+            val wl = wakeLock ?: (app.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager)
+                .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "Nova:castOtherTv")
+                .also { it.setReferenceCounted(false); wakeLock = it }
+            wakeCount++
+            runCatching { if (!wl.isHeld) wl.acquire(6L * 60 * 60 * 1000) } // 6 h safety cap per acquire; renewed below
+        }
+    }
+
+    private fun wakeRelease() {
+        synchronized(wakeGuard) {
+            if (wakeCount > 0) wakeCount--
+            if (wakeCount <= 0) { wakeCount = 0; runCatching { wakeLock?.takeIf { it.isHeld }?.release() } }
+        }
+    }
+
+    /** Settings › (reused "New engine" section) switch for the two headers below; defaults on, safe either way. */
+    private fun dlnaHeadersOn() = appCtx?.storage?.castDlnaHeaders ?: true
+
+    /** The two headers some DLNA renderers (Samsung's included) expect on an audio/video response so they know
+     * it's a real stream, not a plain download — [seekable] = false for a never-ending live feed (OP=00, no byte
+     * seeking), true for a feed served over Range (OP=01). Harmless to a renderer or Chromecast that ignores them. */
+    private fun dlnaHeaders(seekable: Boolean): String {
+        if (!dlnaHeadersOn()) return ""
+        val op = if (seekable) "01" else "00"
+        return "transferMode.dlna.org: Streaming\r\n" +
+            "contentFeatures.dlna.org: DLNA.ORG_OP=$op;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000\r\n"
+    }
+
     /** Wraps [url] behind "http://<addr>:<port>/relay/<token>/<name>" — what a generic TV is given instead of the real link. */
     fun wrap(url: String, headers: Map<String, String>): String? {
         val addr = LocalShare.localAddress() ?: return null
@@ -151,6 +192,7 @@ object CastRelay {
     }
 
     private fun serveDirect(method: String, t: Direct, headers: Map<String, String>, out: OutputStream) {
+        wakeAcquire()
         try {
             val b = Request.Builder().url(t.url)
             t.headers.forEach { (k, v) -> runCatching { b.header(k, v) } }
@@ -163,6 +205,7 @@ object CastRelay {
                     val text = body?.string().orEmpty()
                     val bytes = rewrite(text, t.url, t.headers).toByteArray(Charsets.UTF_8)
                     out.write(("HTTP/1.1 200 OK\r\nContent-Type: application/vnd.apple.mpegurl\r\nCache-Control: no-cache\r\n" +
+                        dlnaHeaders(seekable = false) +
                         "Content-Length: ${bytes.size}\r\nConnection: close\r\n\r\n").toByteArray())
                     if (method != "HEAD") out.write(bytes)
                     out.flush()
@@ -170,6 +213,7 @@ object CastRelay {
                 }
                 val status = if (r.code == 206) "206 Partial Content" else "200 OK"
                 val head = StringBuilder("HTTP/1.1 $status\r\nContent-Type: $ctype\r\nAccept-Ranges: bytes\r\n")
+                head.append(dlnaHeaders(seekable = true))
                 r.header("Content-Length")?.let { head.append("Content-Length: $it\r\n") }
                 r.header("Content-Range")?.let { head.append("Content-Range: $it\r\n") }
                 head.append("Connection: close\r\n\r\n")
@@ -182,6 +226,8 @@ object CastRelay {
             }
         } catch (e: Exception) {
             fail(out, 502)
+        } finally {
+            wakeRelease()
         }
     }
 
@@ -210,10 +256,20 @@ object CastRelay {
     /** Live, fed from Nova's own saved buffer or its plain relay — either way a continuous video/mp2t feed,
      * starting about 4 s behind the newest saved video so a DLNA TV's own small read-ahead never outruns it. */
     private fun serveLiveFeed(method: String, t: LiveFeed, out: OutputStream) {
-        val headers = "HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n".toByteArray()
+        val headers = ("HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nCache-Control: no-cache\r\n" +
+            dlnaHeaders(seekable = false) + "Connection: close\r\n\r\n").toByteArray()
         if (method == "HEAD") { runCatching { out.write(headers); out.flush() }; return }
-        if (t.relay != null) { serveLiveRelay(t.relay, headers, out); return }
-        val id = t.bufId ?: return
+        wakeAcquire()
+        try {
+            if (t.relay != null) { serveLiveRelay(t.relay, headers, out); return }
+            val id = t.bufId ?: return
+            serveLiveBuffer(id, headers, out)
+        } finally {
+            wakeRelease()
+        }
+    }
+
+    private fun serveLiveBuffer(id: String, headers: ByteArray, out: OutputStream) {
         var next = -1
         var sent = 0L
         val t0 = System.currentTimeMillis()
@@ -306,10 +362,12 @@ object CastRelay {
         val h = StringBuilder()
         h.append(if (partial) "HTTP/1.1 206 Partial Content\r\n" else "HTTP/1.1 200 OK\r\n")
         h.append("Content-Type: ${mimeOf(t.ext)}\r\nAccept-Ranges: bytes\r\nContent-Length: ${end - start + 1}\r\n")
+        h.append(dlnaHeaders(seekable = true))
         if (partial) h.append("Content-Range: bytes $start-$end/$total\r\n")
         h.append("Connection: close\r\n\r\n")
         out.write(h.toString().toByteArray()); out.flush()
         if (method == "HEAD") return
+        wakeAcquire()
         val src = GrowingFileDataSource(t.downloadId, app, app.http, app.storage.userAgent)
         var sent = 0L
         try {
@@ -325,6 +383,7 @@ object CastRelay {
             out.flush()
         } catch (_: java.io.IOException) {
         } finally {
+            wakeRelease()
             runCatching { src.close() }
         }
     }

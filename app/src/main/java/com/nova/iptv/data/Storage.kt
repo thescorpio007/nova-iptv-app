@@ -67,6 +67,19 @@ class Storage(context: Context) {
         get() = prefs.getBoolean("live_disk_buffer", true)
         set(value) = prefs.edit().putBoolean("live_disk_buffer", value).apply()
 
+    /** Keep the phone awake (screen may still lock) while casting to another TV, so Android doesn't throttle
+     * the small local server feeding it once the screen locks or Nova goes to the background. On by default. */
+    var castKeepAwake: Boolean
+        get() = prefs.getBoolean("cast_keep_awake", true)
+        set(value) = prefs.edit().putBoolean("cast_keep_awake", value).apply()
+
+    /** Send the DLNA-specific streaming headers (transferMode.dlna.org, contentFeatures.dlna.org) when casting
+     * a continuous live feed to another TV — some DLNA renderers (Samsung's included) expect these for a feed
+     * with no end. On by default; harmless to a renderer that ignores them. */
+    var castDlnaHeaders: Boolean
+        get() = prefs.getBoolean("cast_dlna_headers", true)
+        set(value) = prefs.edit().putBoolean("cast_dlna_headers", value).apply()
+
     /**
      * Live disk buffer length in minutes. The play point stays in the middle: what you watched (for rewind)
      * is kept as long as the cushion ahead of you, everything older is deleted.

@@ -339,6 +339,7 @@ fun DisplaySettings(vm: MainViewModel) {
 
     AudioFirstCard()
     ReceiveFromPhonesCard()
+    CastToOtherTvCard()
 
     SettingsCard("Start-up") {
         val ctx = LocalContext.current
@@ -2002,6 +2003,25 @@ private fun ReceiveFromPhonesCard() {
         Hint("This device appears as “${com.nova.iptv.data.Dlna.friendlyName()}” in DLNA cast apps on any phone of this Wi-Fi. “Ask me first” shows a popup that plays after 10 s unless you refuse.")
         ChoiceRow(listOf("ask" to "Ask me first (10 s)", "direct" to "Play directly", "off" to "Off"), dlna) { dlna = it; com.nova.iptv.data.Dlna.mode = it }
         Hint("Works while Nova is open, or always if “Open Nova when the box starts” is on with “Display over other apps” allowed.")
+    }
+}
+
+/** 📺 Casting (sending) to a TV that isn't Nova — DLNA/UPnP renderers and Chromecast devices, found under
+ * 📤 Send to a device → "Other TVs on this Wi-Fi". Both settings here only affect that path, never the
+ * Nova-to-Nova "paired devices" casting above. */
+@Composable
+private fun CastToOtherTvCard() {
+    val ctx = LocalContext.current
+    val st = (ctx.applicationContext as com.nova.iptv.NovaApp).storage
+    var awake by remember { mutableStateOf(st.castKeepAwake) }
+    var dlnaHdr by remember { mutableStateOf(st.castDlnaHeaders) }
+    SettingsCard("📺 Casting to other TVs", summary = (if (awake) "Keep awake: On" else "Keep awake: Off") + " · DLNA headers: " + (if (dlnaHdr) "On" else "Off")) {
+        Text("Keep the phone awake while casting", fontWeight = FontWeight.Medium)
+        Hint("The screen can still lock — only the CPU and Wi-Fi stay awake, so the small server feeding the TV isn't throttled once the phone locks or Nova goes to the background. On by default; turning it off may make a long cast (a live match, a film) stop partway if the phone sleeps.")
+        ChoiceRow(listOf("on" to "On (default)", "off" to "Off"), if (awake) "on" else "off") { awake = it == "on"; st.castKeepAwake = awake }
+        Text("DLNA streaming headers", fontWeight = FontWeight.Medium)
+        Hint("Extra headers some DLNA TVs (Samsung's own app included) expect on a never-ending live feed. On by default and harmless to a TV that ignores them; only turn this off if a specific TV behaves worse with it on.")
+        ChoiceRow(listOf("on" to "On (default)", "off" to "Off"), if (dlnaHdr) "on" else "off") { dlnaHdr = it == "on"; st.castDlnaHeaders = dlnaHdr }
     }
 }
 
