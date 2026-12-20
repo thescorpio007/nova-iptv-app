@@ -17,7 +17,6 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -127,7 +126,9 @@ private fun CastPanel(item: PlayItem, positionMs: Long, onSent: ((Boolean) -> Un
     var hiddenNote by remember { mutableStateOf(false) }
     var continueAt by remember { mutableStateOf(true) }
     var stopPhone by remember { mutableStateOf(true) }
-    var countdown by remember { mutableIntStateOf(-1) }
+    // 🛡 Nothing ever starts on a single tap: tapping any device row (Nova or Other TV) only asks to confirm first.
+    var confirmLabel by remember { mutableStateOf<String?>(null) }
+    var confirmAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     // What the other device should do (the sender decides; the receiver only accepts): play / play_dl / download.
     var action by remember { mutableStateOf("play") }
     var waitingFor by remember { mutableStateOf<String?>(null) }
@@ -143,7 +144,7 @@ private fun CastPanel(item: PlayItem, positionMs: Long, onSent: ((Boolean) -> Un
 
     fun send(tv: Cast.Tv) {
         if (busy) return
-        busy = true; message = null; countdown = -1; waitingFor = tv.name
+        busy = true; message = null; waitingFor = tv.name
         scope.launch {
             val (payload, problem) = Cast.payload(item, if (continueAt) positionMs else 0, effAction(), source)
             if (payload == null) { busy = false; waitingFor = null; message = problem; return@launch }
@@ -188,13 +189,6 @@ private fun CastPanel(item: PlayItem, positionMs: Long, onSent: ((Boolean) -> Un
             launch { upnpTvs = runCatching { UpnpCast.discover(context) }.getOrDefault(emptyList()) }
             launch { castTvs = runCatching { GoogleCast.discover(context) }.getOrDefault(emptyList()) }
         }
-        val list = tvs.orEmpty()
-        // One paired TV (or the last one used): send by itself after 10 s.
-        if (list.firstOrNull()?.let { it.paired && it.receiving && (list.size == 1 || it.id == Cast.lastTv) } == true) countdown = 5
-    }
-    LaunchedEffect(countdown) {
-        if (countdown > 0) { delay(1000); if (countdown > 0) countdown-- }
-        else if (countdown == 0) tvs?.firstOrNull()?.let { send(it) }
     }
 
     Panel {
@@ -231,6 +225,19 @@ private fun CastPanel(item: PlayItem, positionMs: Long, onSent: ((Boolean) -> Un
                     Column(Modifier.weight(1f)) { WideButton("Cancel") { pairing = null } }
                 }
             }
+            confirmLabel != null -> {
+                // 🛡 One tap on a row never starts anything by itself: this is the one extra step before it does.
+                Text("📤 Cast to $confirmLabel?", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = GREEN)
+                Text(item.title, fontSize = 14.sp, maxLines = 1)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.weight(1f)) {
+                        WideButton("Yes", primary = true) {
+                            val a = confirmAction; confirmLabel = null; confirmAction = null; a?.invoke()
+                        }
+                    }
+                    Column(Modifier.weight(1f)) { WideButton("No") { confirmLabel = null; confirmAction = null } }
+                }
+            }
             else -> {
                 Text("📤 Send to a device", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = GREEN)
                 Text(item.title, fontSize = 14.sp, maxLines = 1)
@@ -242,9 +249,9 @@ private fun CastPanel(item: PlayItem, positionMs: Long, onSent: ((Boolean) -> Un
                         fontSize = 12.sp, color = Color(0xFF9FB3E0),
                     )
                     Text("How should it get there?", fontSize = 13.sp, color = Color(0xFF9FB3E0))
-                    ChoiceLine("📡  Stream from this device", source == "stream") { source = "stream"; action = "play"; countdown = -1 }
+                    ChoiceLine("📡  Stream from this device", source == "stream") { source = "stream"; action = "play" }
                     Text("What is already downloaded plays there and keeps growing — works even when the link does not. This device must stay on, on the same Wi-Fi.", fontSize = 11.sp, color = Color(0xFF9FB3E0))
-                    ChoiceLine("🔗  Send the link", source == "link") { source = "link"; countdown = -1 }
+                    ChoiceLine("🔗  Send the link", source == "link") { source = "link" }
                     Text("Only the link is sent; the other device loads it itself (some links work only here).", fontSize = 11.sp, color = Color(0xFF9FB3E0))
                 }
                 Text("Nova devices on this Wi-Fi (found automatically):", fontSize = 13.sp, color = Color(0xFF9FB3E0))
@@ -254,11 +261,13 @@ private fun CastPanel(item: PlayItem, positionMs: Long, onSent: ((Boolean) -> Un
                     list.isEmpty() -> Text("No Nova found. Open Nova on the other device (same Wi-Fi), then search again.", fontSize = 14.sp)
                     else -> LazyColumn(Modifier.heightIn(max = 240.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(list, key = { it.id }) { tv ->
-                            FocusBox(onClick = { if (tv.receiving) send(tv) }, modifier = Modifier.fillMaxWidth()) { f ->
+                            FocusBox(
+                                onClick = { if (tv.receiving) { confirmLabel = tv.name; confirmAction = { send(tv) } } },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) { f ->
                                 Row(
                                     Modifier.fillMaxWidth()
                                         .background(if (f) Color.White else Color(0xFF1F3159), RoundedCornerShape(10.dp))
-                                        .then(if (countdown > 0 && tv == list.first()) Modifier.border(2.dp, GREEN, RoundedCornerShape(10.dp)) else Modifier)
                                         .padding(horizontal = 14.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
@@ -269,7 +278,6 @@ private fun CastPanel(item: PlayItem, positionMs: Long, onSent: ((Boolean) -> Un
                                             fontSize = 12.sp, color = if (f) Color(0xFF33445A) else Color(0xFF9FB3E0),
                                         )
                                     }
-                                    if (countdown > 0 && tv == list.first()) Text("Sends in $countdown s", color = if (f) Color(0xFF0A6B3A) else GREEN, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                                 }
                             }
                         }
@@ -289,12 +297,14 @@ private fun CastPanel(item: PlayItem, positionMs: Long, onSent: ((Boolean) -> Un
                     LazyColumn(Modifier.heightIn(max = 180.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(upnpList, key = { "u:" + it.controlUrl }) { r ->
                             OtherTvRow("📡  " + r.name, "DLNA", otherBusy == r.name) {
-                                castToOther(r.name) { url -> UpnpCast.cast(r, url, item.title, item.isLive) }
+                                confirmLabel = r.name
+                                confirmAction = { castToOther(r.name) { url -> UpnpCast.cast(r, url, item.title, item.isLive) } }
                             }
                         }
                         items(castList, key = { "c:" + it.id }) { d ->
                             OtherTvRow("📡  " + d.name, "Chromecast", otherBusy == d.name) {
-                                castToOther(d.name) { url -> GoogleCast.cast(context, d, url, item.title, item.isLive) }
+                                confirmLabel = d.name
+                                confirmAction = { castToOther(d.name) { url -> GoogleCast.cast(context, d, url, item.title, item.isLive) } }
                             }
                         }
                     }
@@ -309,26 +319,24 @@ private fun CastPanel(item: PlayItem, positionMs: Long, onSent: ((Boolean) -> Un
                 Text("Whichever TV it is, it has no Nova of its own: it just plays, there's no \"Accept\" question and no remote-control panel afterward.", fontSize = 11.sp, color = Color(0xFF9FB3E0))
                 if (canChoose) {
                     Text("What should it do there? (you decide)", fontSize = 13.sp, color = Color(0xFF9FB3E0))
-                    ChoiceLine("▶  Play now", effAction() == "play") { action = "play"; countdown = -1 }
+                    ChoiceLine("▶  Play now", effAction() == "play") { action = "play" }
                     val linkOnly = canStream && source == "stream"
-                    ChoiceLine("⬇▶  Download & play" + (if (linkOnly) " — needs “Send the link”" else ""), action == "play_dl" && !linkOnly, enabled = !linkOnly) { action = "play_dl"; countdown = -1 }
-                    ChoiceLine("⬇  Download only" + (if (linkOnly) " — needs “Send the link”" else ""), action == "download" && !linkOnly, enabled = !linkOnly) { action = "download"; countdown = -1 }
+                    ChoiceLine("⬇▶  Download & play" + (if (linkOnly) " — needs “Send the link”" else ""), action == "play_dl" && !linkOnly, enabled = !linkOnly) { action = "play_dl" }
+                    ChoiceLine("⬇  Download only" + (if (linkOnly) " — needs “Send the link”" else ""), action == "download" && !linkOnly, enabled = !linkOnly) { action = "download" }
                 }
                 if (!item.isLive && positionMs > 10_000 && (!canChoose || action != "download")) {
-                    CheckLine("Continue at ${clock(positionMs)} there", continueAt) { continueAt = it; countdown = -1 }
+                    CheckLine("Continue at ${clock(positionMs)} there", continueAt) { continueAt = it }
                 }
-                if (onSent != null && (!canChoose || action != "download")) CheckLine("Stop playing on this device", stopPhone) { stopPhone = it; countdown = -1 }
+                if (onSent != null && (!canChoose || action != "download")) CheckLine("Stop playing on this device", stopPhone) { stopPhone = it }
                 if (item.isLocal) Text("This video is on the phone: the phone streams it to the TV (keep it on this Wi-Fi).", fontSize = 12.sp, color = Color(0xFF9FB3E0))
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 waitingFor?.let { Text("Waiting for $it to accept… (about 5 s)", fontSize = 13.sp, color = Color(0xFFFFD27A)) }
                 message?.let { Text(it, color = Color(0xFFFFB4A8), fontSize = 13.sp) }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Column(Modifier.weight(1f)) {
-                        WideButton(if (countdown > 0) "Send now" else "⟳ Search again", primary = countdown > 0) {
-                            if (countdown > 0) tvs?.firstOrNull()?.let { send(it) } else round++
-                        }
+                        WideButton("⟳ Search again") { round++ }
                     }
-                    Column(Modifier.weight(1f)) { WideButton("Cancel") { countdown = -1; onClose() } }
+                    Column(Modifier.weight(1f)) { WideButton("Cancel") { onClose() } }
                 }
             }
         }
