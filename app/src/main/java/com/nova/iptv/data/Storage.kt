@@ -67,8 +67,10 @@ class Storage(context: Context) {
         get() = prefs.getBoolean("live_disk_buffer", true)
         set(value) = prefs.edit().putBoolean("live_disk_buffer", value).apply()
 
-    /** Keep the phone awake (screen may still lock) while casting to another TV, so Android doesn't throttle
-     * the small local server feeding it once the screen locks or Nova goes to the background. On by default. */
+    /** Keep the phone fully serving a cast to another TV (screen may still lock): a foreground service with its
+     * own notification, a full-performance Wi-Fi lock and a wake lock together, so Android doesn't freeze the
+     * process, idle the Wi-Fi radio or throttle the small local server once the screen locks or Nova goes to the
+     * background. On by default; off = only the normal battery-saving behaviour, a long cast may then stop. */
     var castKeepAwake: Boolean
         get() = prefs.getBoolean("cast_keep_awake", true)
         set(value) = prefs.edit().putBoolean("cast_keep_awake", value).apply()

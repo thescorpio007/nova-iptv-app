@@ -59,32 +59,14 @@ object CastRelay {
     private fun newToken() = UUID.randomUUID().toString().replace("-", "")
 
     // 🔋 Casting to another TV means this phone's own small server has to keep answering requests for as long
-    // as the TV is watching — if the screen locks or Nova goes to the background, Android's own battery/Doze
-    // management can throttle that background network activity and quietly cut the TV's feed. A partial wake
-    // lock, held for as long as at least one such connection is being served, keeps the CPU (not the screen)
-    // awake through that. Reference-counted by hand since more than one "other TV" connection can overlap.
-    @Volatile private var wakeLock: android.os.PowerManager.WakeLock? = null
-    private var wakeCount = 0
-    private val wakeGuard = Any()
-
-    private fun wakeAcquire() {
-        val app = appCtx ?: return
-        if (!app.storage.castKeepAwake) return
-        synchronized(wakeGuard) {
-            val wl = wakeLock ?: (app.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager)
-                .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "Nova:castOtherTv")
-                .also { it.setReferenceCounted(false); wakeLock = it }
-            wakeCount++
-            runCatching { if (!wl.isHeld) wl.acquire(6L * 60 * 60 * 1000) } // 6 h safety cap per acquire; renewed below
-        }
-    }
-
-    private fun wakeRelease() {
-        synchronized(wakeGuard) {
-            if (wakeCount > 0) wakeCount--
-            if (wakeCount <= 0) { wakeCount = 0; runCatching { wakeLock?.takeIf { it.isHeld }?.release() } }
-        }
-    }
+    // as the TV is watching. A bare wake lock only keeps the CPU awake — it doesn't stop Android from freezing
+    // the process once the screen locks, nor from idling the Wi-Fi radio itself. The real fix (build this touches
+    // into, doesn't replace) is CastScreens.CastService: a foreground service with its own notification, a
+    // full-performance Wi-Fi lock and a wake lock together, already used for Nova-to-Nova streaming — now started
+    // for Other-TV casting too. That service watches [Cast.lastServed] and stops itself after 20 idle minutes, so
+    // every place here that actually hands the TV bytes "touches" it, keeping the service alive through long
+    // single-connection casts (a live match can run for hours on one request) without a separate timer of its own.
+    private fun touchServing() { Cast.lastServed = System.currentTimeMillis() }
 
     /** Settings › (reused "New engine" section) switch for the two headers below; defaults on, safe either way. */
     private fun dlnaHeadersOn() = appCtx?.storage?.castDlnaHeaders ?: true
@@ -192,7 +174,7 @@ object CastRelay {
     }
 
     private fun serveDirect(method: String, t: Direct, headers: Map<String, String>, out: OutputStream) {
-        wakeAcquire()
+        touchServing()
         try {
             val b = Request.Builder().url(t.url)
             t.headers.forEach { (k, v) -> runCatching { b.header(k, v) } }
@@ -220,14 +202,12 @@ object CastRelay {
                 out.write(head.toString().toByteArray())
                 if (method != "HEAD") body?.byteStream()?.use { ins ->
                     val buf = ByteArray(64 * 1024)
-                    while (true) { val n = ins.read(buf); if (n < 0) break; out.write(buf, 0, n) }
+                    while (true) { val n = ins.read(buf); if (n < 0) break; out.write(buf, 0, n); touchServing() }
                 }
                 out.flush()
             }
         } catch (e: Exception) {
             fail(out, 502)
-        } finally {
-            wakeRelease()
         }
     }
 
@@ -259,14 +239,10 @@ object CastRelay {
         val headers = ("HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nCache-Control: no-cache\r\n" +
             dlnaHeaders(seekable = false) + "Connection: close\r\n\r\n").toByteArray()
         if (method == "HEAD") { runCatching { out.write(headers); out.flush() }; return }
-        wakeAcquire()
-        try {
-            if (t.relay != null) { serveLiveRelay(t.relay, headers, out); return }
-            val id = t.bufId ?: return
-            serveLiveBuffer(id, headers, out)
-        } finally {
-            wakeRelease()
-        }
+        touchServing()
+        if (t.relay != null) { serveLiveRelay(t.relay, headers, out); return }
+        val id = t.bufId ?: return
+        serveLiveBuffer(id, headers, out)
     }
 
     private fun serveLiveBuffer(id: String, headers: ByteArray, out: OutputStream) {
@@ -313,6 +289,7 @@ object CastRelay {
                         }
                         next++
                         lastNewAt = System.currentTimeMillis()
+                        touchServing()
                     }
                     out.flush()
                 } else {
@@ -336,6 +313,7 @@ object CastRelay {
                 if (n < 0) break
                 if (n == 0) continue
                 out.write(tmp, 0, n)
+                touchServing()
             }
         } catch (_: java.io.IOException) {
         } finally {
@@ -367,7 +345,7 @@ object CastRelay {
         h.append("Connection: close\r\n\r\n")
         out.write(h.toString().toByteArray()); out.flush()
         if (method == "HEAD") return
-        wakeAcquire()
+        touchServing()
         val src = GrowingFileDataSource(t.downloadId, app, app.http, app.storage.userAgent)
         var sent = 0L
         try {
@@ -379,11 +357,11 @@ object CastRelay {
                 if (n == 0) continue
                 out.write(tmp, 0, n)
                 sent += n
+                touchServing()
             }
             out.flush()
         } catch (_: java.io.IOException) {
         } finally {
-            wakeRelease()
             runCatching { src.close() }
         }
     }

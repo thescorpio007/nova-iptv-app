@@ -2015,13 +2015,24 @@ private fun CastToOtherTvCard() {
     val st = (ctx.applicationContext as com.nova.iptv.NovaApp).storage
     var awake by remember { mutableStateOf(st.castKeepAwake) }
     var dlnaHdr by remember { mutableStateOf(st.castDlnaHeaders) }
+    var battery by remember { mutableStateOf(com.nova.iptv.data.Rights.allowed(ctx, "battery")) }
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(lifecycle) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e -> if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) battery = com.nova.iptv.data.Rights.allowed(ctx, "battery") }
+        lifecycle.lifecycle.addObserver(obs)
+        onDispose { lifecycle.lifecycle.removeObserver(obs) }
+    }
     SettingsCard("📺 Casting to other TVs", summary = (if (awake) "Keep awake: On" else "Keep awake: Off") + " · DLNA headers: " + (if (dlnaHdr) "On" else "Off")) {
-        Text("Keep the phone awake while casting", fontWeight = FontWeight.Medium)
-        Hint("The screen can still lock — only the CPU and Wi-Fi stay awake, so the small server feeding the TV isn't throttled once the phone locks or Nova goes to the background. On by default; turning it off may make a long cast (a live match, a film) stop partway if the phone sleeps.")
+        Text("Keep the phone fully serving the cast", fontWeight = FontWeight.Medium)
+        Hint("The screen can still lock — a foreground service (small notification) with a full-performance Wi-Fi lock and a wake lock together keep the small server feeding the TV from being frozen, Wi-Fi-throttled or killed once the phone locks or Nova goes to the background. Stops itself a while after the TV stops reading. On by default; turning it off may make a long cast (a live match, a film) stop partway once the phone sleeps.")
         ChoiceRow(listOf("on" to "On (default)", "off" to "Off"), if (awake) "on" else "off") { awake = it == "on"; st.castKeepAwake = awake }
         Text("DLNA streaming headers", fontWeight = FontWeight.Medium)
         Hint("Extra headers some DLNA TVs (Samsung's own app included) expect on a never-ending live feed. On by default and harmless to a TV that ignores them; only turn this off if a specific TV behaves worse with it on.")
         ChoiceRow(listOf("on" to "On (default)", "off" to "Off"), if (dlnaHdr) "on" else "off") { dlnaHdr = it == "on"; st.castDlnaHeaders = dlnaHdr }
+        Text("Battery optimisation for Nova", fontWeight = FontWeight.Medium)
+        Hint("On some phones (Samsung's own battery manager included) even a foreground service can still be killed in the background unless Nova itself is exempted from battery optimisation. The two settings above already do most of the work; this is the last piece some phones also need for a long cast to never drop.")
+        if (battery) Text("✔ Nova is already exempted", fontSize = 13.sp, color = Color(0xFF9FB3E0))
+        else OutlinedButton(onClick = { com.nova.iptv.data.Rights.open(ctx, "battery") }) { Text("Exempt Nova from battery optimisation") }
     }
 }
 

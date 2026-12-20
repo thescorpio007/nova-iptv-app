@@ -170,10 +170,14 @@ private fun CastPanel(item: PlayItem, positionMs: Long, onSent: ((Boolean) -> Un
     // 📺 Any TV on the Wi-Fi, not only other Nova devices: DLNA/UPnP renderers and Chromecast devices, searched
     // alongside the Nova search so the whole list is ready at about the same time. A live channel is fed from
     // Nova's own saved buffer and a film/series not yet on the phone from Nova's own download — see
-    // CastRelay.wrapForOtherTv — so a brief provider hiccup never reaches the TV directly.
+    // CastRelay.wrapForOtherTv — so a brief provider hiccup never reaches the TV directly. CastService (below)
+    // is started alongside it: the same foreground-service + Wi-Fi lock + wake lock already used for Nova-to-Nova
+    // streaming, so the phone's own small server answering the TV isn't frozen or throttled once the screen
+    // locks or Nova goes to the background — it self-stops after the TV stops reading for 20 minutes.
     fun castToOther(label: String, continuousLive: Boolean, perform: suspend (String) -> String?) {
         if (otherBusy != null) return
         otherBusy = label; message = null
+        if ((context.applicationContext as com.nova.iptv.NovaApp).storage.castKeepAwake) CastService.start(context)
         scope.launch {
             val (url, err) = CastRelay.wrapForOtherTv(context, item, continuousLive)
             if (url == null) { otherBusy = null; message = err; return@launch }
