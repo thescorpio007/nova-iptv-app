@@ -30,6 +30,10 @@ namespace Nova.Core
         public int ReconnectAttempts { get; set; } = 5;
         /// <summary>Start the player in full screen.</summary>
         public bool PlayerFullScreen { get; set; } = true;
+        /// <summary>Show the 🗗 Float button on the player: puts the video in a small, always-on-top window you can
+        /// resize and keep watching while you use other programs. Manual only, never automatic. On by default on
+        /// Windows (the Android app has the matching feature off by default).</summary>
+        public bool FloatingWindow { get; set; } = true;
         /// <summary>Typing a channel number in the live player jumps to that channel.</summary>
         public bool NumberKeys { get; set; } = true;
 

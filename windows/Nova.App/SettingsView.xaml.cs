@@ -516,6 +516,8 @@ namespace Nova.App
             Check(g, "Use the graphics card to decode video (turn off if the picture is green, frozen or flickering)",
                 () => App.Store.Settings.HardwareDecoding, v => Change(s => s.HardwareDecoding = v));
             Check(g, "Open the player in full screen", () => App.Store.Settings.PlayerFullScreen, v => Change(s => s.PlayerFullScreen = v));
+            Check(g, "Show a 🗗 Float button (a small, always-on-top window you can resize and keep watching while you use other programs)",
+                () => App.Store.Settings.FloatingWindow, v => Change(s => s.FloatingWindow = v));
             Check(g, "Films & series: press Back twice to stop the video", () => App.Store.Settings.DoubleBackVod, v => Change(s => s.DoubleBackVod = v));
             Pick(g, "🔊 Volume boost for everything", () => App.Store.Settings.BoostAll.ToString(),
                 () => new[] { 100, 125, 150, 175, 200 }.Select(n => T(n.ToString(), n == 100 ? "Off (100 %)" : n + " %")).ToList(),

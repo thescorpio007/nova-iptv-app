@@ -45,6 +45,11 @@ namespace Nova.App
         private int _lastDirection = 1;
         private DateTime _playingSince = DateTime.MaxValue;
         private bool _fullScreen;
+        private bool _floating;
+        private WindowState _floatSavedState;
+        private double _floatSavedLeft, _floatSavedTop, _floatSavedWidth, _floatSavedHeight;
+        private WindowStyle _floatSavedStyle;
+        private ResizeMode _floatSavedResize;
         private bool _stopped;
         private bool _closing;
         private int _aspect;
@@ -401,6 +406,7 @@ namespace Nova.App
             QualityBadge.Visibility = Visibility.Collapsed;
             ListButton.Visibility = item.IsLive ? Visibility.Visible : Visibility.Collapsed;
             DownloadButton.Visibility = !item.IsLive && item.LocalPath == null && (item.Movie != null || item.Episode != null || item.Kind == "link") ? Visibility.Visible : Visibility.Collapsed;
+            FloatButton.Visibility = App.Store.Settings.FloatingWindow ? Visibility.Visible : Visibility.Collapsed;
             KeysHint.Text = item.IsLive
                 ? "▲ ▼ channel  ·  " + K("live_list") + " channels list  ·  " + K("live_recent") + " recent  ·  " +
                   (buffered ? K("live_rewind") + " −30 s  ·  " + K("live_golive") + " live  ·  " : "") +
@@ -1223,6 +1229,7 @@ namespace Nova.App
 
         private void SetFullScreen(bool on)
         {
+            if (on && _floating) SetFloating(false);
             _fullScreen = on;
             if (on)
             {
@@ -1240,6 +1247,49 @@ namespace Nova.App
             if (_aspect == 1 || _aspect == 2) Dispatcher.BeginInvoke(new Action(() => ApplyAspect(false)), DispatcherPriority.Background);
         }
 
+        /// <summary>🗗 Floating window: a true always-on-top window (stays above other programs, not just other
+        /// Nova windows), freely resizable by the normal window-edge drag — it's still an ordinary WPF window,
+        /// just smaller and Topmost. Manual only (this button, or clicking it again / double-clicking the video
+        /// to leave); nothing floats on its own. The same player controls keep working at the smaller size, shown
+        /// and auto-hidden exactly as before — move the mouse over it to bring the 🗗 Float button back.</summary>
+        private void SetFloating(bool on)
+        {
+            if (on == _floating) return;
+            _floating = on;
+            if (on)
+            {
+                if (_fullScreen) SetFullScreen(false);
+                _floatSavedState = WindowState;
+                _floatSavedLeft = Left;
+                _floatSavedTop = Top;
+                _floatSavedWidth = Width;
+                _floatSavedHeight = Height;
+                _floatSavedStyle = WindowStyle;
+                _floatSavedResize = ResizeMode;
+                if (WindowState == WindowState.Maximized) WindowState = WindowState.Normal;
+                var area = SystemParameters.WorkArea;
+                var w = Math.Max(MinWidth, 420.0);
+                var h = Math.Max(MinHeight, Math.Round(w * 9.0 / 16.0));
+                Width = w; Height = h;
+                Left = area.Right - w - 24;
+                Top = area.Bottom - h - 24;
+                Topmost = true;
+                Osd("🗗 Floating — drag an edge to resize, Float again to come back");
+            }
+            else
+            {
+                Topmost = false;
+                WindowStyle = _floatSavedStyle;
+                ResizeMode = _floatSavedResize;
+                Width = _floatSavedWidth; Height = _floatSavedHeight;
+                Left = _floatSavedLeft; Top = _floatSavedTop;
+                WindowState = _floatSavedState;
+            }
+            KeepControls();
+        }
+
+        private void OnFloat(object sender, RoutedEventArgs e) { SetFloating(!_floating); }
+
         private void OnMouseMove(object sender, MouseEventArgs e)
         {
             var p = e.GetPosition(Overlay);
@@ -1251,7 +1301,7 @@ namespace Nova.App
         private void OnMouseDown(object sender, MouseButtonEventArgs e)
         {
             if (PanelOpen && e.OriginalSource == Overlay) { ClosePanels(); return; }
-            if (e.ClickCount == 2) { SetFullScreen(!_fullScreen); e.Handled = true; }
+            if (e.ClickCount == 2) { if (_floating) SetFloating(false); else SetFullScreen(!_fullScreen); e.Handled = true; }
             else KeepControls();
         }
 
