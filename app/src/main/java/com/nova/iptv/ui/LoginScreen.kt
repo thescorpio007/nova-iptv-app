@@ -56,7 +56,7 @@ import com.nova.iptv.data.CaptureReader
 import com.nova.iptv.data.XtreamApi
 
 /** Shared between the "📂 Upload captured file" button and the "▶ Play a link" box's own 🔎 Find account, so results from either show in the same list. */
-private class FinderState {
+class FinderState {
     var finding by mutableStateOf(false)
     var searched by mutableStateOf(false)
     var found by mutableStateOf<List<Pair<AccountFinder.Candidate, AccountFinder.Result?>>>(emptyList())
@@ -185,7 +185,7 @@ private fun RestoreCard(vm: MainViewModel, hasAccounts: Boolean, focusFirst: Boo
  * device — no pasting needed. Results land in the same found-accounts list as 🔎 Find account below.
  */
 @Composable
-private fun UploadCaptureButton(vm: MainViewModel, finder: FinderState) {
+fun UploadCaptureButton(vm: MainViewModel, finder: FinderState) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
     val app = context.applicationContext as com.nova.iptv.NovaApp
@@ -311,7 +311,7 @@ private fun SignInForm(vm: MainViewModel, hasAccounts: Boolean, accountsText: St
  * a link of the Xtream kind (…/get.php?username=…&password=…) can also be saved as a full account in one tap.
  */
 @Composable
-private fun PlayLinkBox(vm: MainViewModel, finder: FinderState) {
+fun PlayLinkBox(vm: MainViewModel, finder: FinderState) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var link by remember { mutableStateOf("") }
     val text = link.trim()
@@ -373,5 +373,21 @@ private fun PlayLinkBox(vm: MainViewModel, finder: FinderState) {
             "This is an Xtream link: “Add as account” gives you the full catalogue (groups, films, series, TV guide), not just the list.",
             color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp,
         )
+    }
+}
+
+/**
+ * 🔎 Find more accounts: the same grabber/tester tools as the Add-account screen's "▶ Play a link" box and its
+ * "📂 Upload captured file" button — a paste-or-upload box that pulls Xtream-shaped candidates out of a link, an
+ * M3U list, or a Wireshark/PCAPdroid capture, tests each one, and lets you add whatever works — now reusable
+ * anywhere you already have accounts, not just when adding your first one. Its own [FinderState] keeps a fresh
+ * result list each time this section is shown.
+ */
+@Composable
+fun AccountFinderSection(vm: MainViewModel) {
+    val finder = remember { FinderState() }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        PlayLinkBox(vm, finder)
+        UploadCaptureButton(vm, finder)
     }
 }

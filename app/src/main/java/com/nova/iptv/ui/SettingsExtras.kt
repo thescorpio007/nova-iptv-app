@@ -340,6 +340,7 @@ fun DisplaySettings(vm: MainViewModel) {
     AudioFirstCard()
     ReceiveFromPhonesCard()
     CastToOtherTvCard()
+    FloatingWindowCard()
 
     SettingsCard("Start-up") {
         val ctx = LocalContext.current
@@ -2036,6 +2037,23 @@ private fun CastToOtherTvCard() {
     }
 }
 
+
+/** 🗗 Floating window: a 🗗 button on the player controls (Live TV, Films and Series alike) puts the video in a
+ * true floating window on top of other apps (Android's own Picture-in-Picture) — freely resizable by dragging a
+ * corner, closed by swiping it away or tapping back into Nova. Off by default: the button only appears once this
+ * is turned on. Needs Android 8.0 or newer; the toggle and button are hidden entirely on an older box/phone. */
+@Composable
+private fun FloatingWindowCard() {
+    val ctx = LocalContext.current
+    val st = (ctx.applicationContext as com.nova.iptv.NovaApp).storage
+    var on by remember { mutableStateOf(st.floatingWindow) }
+    if (android.os.Build.VERSION.SDK_INT < 26) return
+    SettingsCard("🗗 Floating window", summary = if (on) "On" else "Off (default)") {
+        Text("Show a floating-window button while watching", fontWeight = FontWeight.Medium)
+        Hint("Adds a 🗗 button to the player controls. Tapping it puts the video in a small window that floats on top of your other apps, resizable by dragging a corner — keep watching while you do something else. Works for Live TV, Films and Series alike. Off by default.")
+        ChoiceRow(listOf("off" to "Off (default)", "on" to "On"), if (on) "on" else "off") { on = it == "on"; st.floatingWindow = on }
+    }
+}
 
 /** 📱 Phone orientation of the player: follow the phone (default), start upright, or landscape only. */
 @Composable

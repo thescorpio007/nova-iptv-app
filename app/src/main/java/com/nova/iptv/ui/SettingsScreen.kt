@@ -129,6 +129,12 @@ fun SettingsScreen(vm: MainViewModel) {
             }
             SearchIndexSection(vm)
             AccountsLinkSection(vm)
+            Text("🔎 Find more accounts", fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.padding(top = 8.dp))
+            Text(
+                "Paste a stream link, an M3U list, or a Wireshark/PCAPdroid capture — or upload a captured file — and Nova finds and tests any Xtream accounts in it.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp,
+            )
+            AccountFinderSection(vm)
         }
         }
         val liveFormatCard: @Composable () -> Unit = {

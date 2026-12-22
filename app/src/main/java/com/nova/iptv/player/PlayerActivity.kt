@@ -107,6 +107,9 @@ class PlayerActivity : ComponentActivity() {
     private var liveSpaceWarned = false
 
     private lateinit var playerView: PlayerView
+    private lateinit var rootView: FrameLayout
+    /** While 🗗 floating (Picture-in-Picture) is open: every other overlay's visibility before it was hidden, so it can be put back exactly as it was. */
+    private var pipHiddenViews: Map<View, Int>? = null
     private lateinit var infoBar: LinearLayout
     private lateinit var titleView: TextView
     private lateinit var liveBadge: VideoBadgeRow
@@ -566,11 +569,14 @@ class PlayerActivity : ComponentActivity() {
         val syncButton = pill("🔊 Sound sync") { showSoundSync() }.also { syncPill = it }
         val nightButton = pill("🌙 Night mode: Off") { toggleNight() }.also { nightPill = it }
         val hideButton = pill("⬛ Hide picture") { hidePicture() }
+        // 🗗 Floating window: Settings-gated (off by default) and needs Android 8.0+ for real Picture-in-Picture.
+        val pipButton = pill("🗗 Floating window") { enterFloatingWindow() }
+            .also { if (android.os.Build.VERSION.SDK_INT < 26 || !app.storage.floatingWindow) it.visibility = View.GONE }
 
         val buttons = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            listOf(backPill, prevButton, nextButton, rewindButton, pauseButton, forwardButton, liveButton, similarButton, recButton, tracksButton, nightButton, boostButton, syncButton, hideButton, infoButton, favButton, externalButton, castButton, rotateButton, aspectButton, downloadButton)
+            listOf(backPill, prevButton, nextButton, rewindButton, pauseButton, forwardButton, liveButton, similarButton, recButton, tracksButton, nightButton, boostButton, syncButton, hideButton, infoButton, favButton, externalButton, castButton, pipButton, rotateButton, aspectButton, downloadButton)
                 .forEach { addView(it) }
         }
         val buttonScroller = HorizontalScrollView(this).apply {
@@ -804,6 +810,7 @@ class PlayerActivity : ComponentActivity() {
             layoutParams = FrameLayout.LayoutParams(1, 1, Gravity.TOP or Gravity.START)
         }
         root.addView(keySink)
+        rootView = root
         setContentView(root)
         keySink.requestFocus()
         // ● Background recording: the time-up popup, short notes, and the REC badge.
@@ -5115,7 +5122,46 @@ class PlayerActivity : ComponentActivity() {
         saveResumePosition()
         // 📼 Home / TV off: saving continues in the background; remember where you were.
         current?.let { c -> player?.let { p -> if (c.isLive) LiveBuffer.rememberPosition(c.url, p.currentPosition) } }
-        player?.playWhenReady = false
+        // 🗗 Floating window: the Activity is "paused" the moment it shrinks into Picture-in-Picture too, even
+        // though it stays visible and is meant to keep playing — don't stop it in that one case.
+        val stillFloating = android.os.Build.VERSION.SDK_INT >= 24 && isInPictureInPictureMode
+        if (!stillFloating) player?.playWhenReady = false
+    }
+
+    /** 🗗 Floating window: a true Picture-in-Picture window, on top of other apps, freely resizable by the system's
+     * own drag handle. Manual only — never triggered just by leaving Nova, only by this button. Hides every other
+     * overlay (title, controls, badges…) while open, since there's no room or touch support for them in a small
+     * floating window anyway; [onPictureInPictureModeChanged] restores them the moment it closes. */
+    private fun enterFloatingWindow() {
+        if (android.os.Build.VERSION.SDK_INT < 26) return
+        val fmt = player?.videoFormat
+        val ratio = if (fmt != null && fmt.width > 0 && fmt.height > 0) {
+            // Picture-in-Picture only accepts ratios between 1:2.39 and 2.39:1 — clamp a very wide/tall video to that.
+            val r = fmt.width.toDouble() / fmt.height.toDouble()
+            when {
+                r > 2.39 -> android.util.Rational(239, 100)
+                r < 1.0 / 2.39 -> android.util.Rational(100, 239)
+                else -> android.util.Rational(fmt.width, fmt.height)
+            }
+        } else android.util.Rational(16, 9)
+        val params = android.app.PictureInPictureParams.Builder().setAspectRatio(ratio).build()
+        runCatching { enterPictureInPictureMode(params) }
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: android.content.res.Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        if (isInPictureInPictureMode) {
+            val hidden = HashMap<View, Int>()
+            for (i in 0 until rootView.childCount) {
+                val child = rootView.getChildAt(i)
+                if (child !== playerView) { hidden[child] = child.visibility; child.visibility = View.GONE }
+            }
+            pipHiddenViews = hidden
+            player?.playWhenReady = true
+        } else {
+            pipHiddenViews?.forEach { (v, vis) -> v.visibility = vis }
+            pipHiddenViews = null
+        }
     }
 
     override fun onDestroy() {

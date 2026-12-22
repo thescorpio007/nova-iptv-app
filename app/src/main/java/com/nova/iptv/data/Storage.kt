@@ -67,6 +67,13 @@ class Storage(context: Context) {
         get() = prefs.getBoolean("live_disk_buffer", true)
         set(value) = prefs.edit().putBoolean("live_disk_buffer", value).apply()
 
+    /** Show the 🗗 floating-window button on the player controls (Live TV, Films and Series alike) — tapping it
+     * puts the video in a true floating window on top of other apps (Android's own Picture-in-Picture), freely
+     * resizable by dragging a corner, with no automatic trigger. Off by default — on only once you turn it on here. */
+    var floatingWindow: Boolean
+        get() = prefs.getBoolean("floating_window", false)
+        set(value) = prefs.edit().putBoolean("floating_window", value).apply()
+
     /** Keep the phone fully serving a cast to another TV (screen may still lock): a foreground service with its
      * own notification, a full-performance Wi-Fi lock and a wake lock together, so Android doesn't freeze the
      * process, idle the Wi-Fi radio or throttle the small local server once the screen locks or Nova goes to the
