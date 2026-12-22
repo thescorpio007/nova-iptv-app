@@ -119,7 +119,7 @@ object CastRelay {
             return@withContext (wrap(rawUrl, headers) ?: rawUrl) to null
         }
         if (item.isLive) {
-            if (!item.isHls && st.liveDiskBuffer && LiveBuffer.on(app)) {
+            if (st.liveDiskBuffer && LiveBuffer.on(app)) {
                 val id = LiveBuffer.start(app, item) ?: return@withContext null to "The live buffer did not start."
                 val t0 = System.currentTimeMillis()
                 while (true) {

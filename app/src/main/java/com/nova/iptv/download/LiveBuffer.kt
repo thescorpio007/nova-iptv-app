@@ -28,11 +28,14 @@ import java.io.IOException
 import java.util.UUID
 
 /**
- * 📼 Live engine: the channel you watch is saved behind the scenes in 30-minute .ts files (cut into parts at key
- * pictures) and played from there, in the normal live player. A slow or broken line never reaches the picture; you
- * can pause or rewind up to "Keep the last" (30 min – 4 h). Older parts are deleted as it goes; everything is deleted
- * when you change channel or leave the player with Back, and at Nova's start (after a power cut). Never shown as a
- * recording, never listed in Downloads.
+ * 📼 Live engine: the channel you watch is saved behind the scenes in 30-minute files and played from there, in the
+ * normal live player. A slow or broken line never reaches the picture; you can pause or rewind up to "Keep the
+ * last" (30 min – 4 h). Older parts are deleted as it goes; everything is deleted when you change channel or leave
+ * the player with Back, and at Nova's start (after a power cut). Never shown as a recording, never listed in
+ * Downloads. A plain (MPEG-TS) channel is cut into parts at key pictures ([LiveBufferService.save]); an HLS
+ * (.m3u8) channel is saved segment by segment, following its own live playlist ([LiveBufferService.saveHls]) —
+ * either way the same indexed part files, so one running buffer per channel is all either the local player or a
+ * cast to another TV ever needs: a cast never opens its own separate connection to the provider.
  */
 object LiveBuffer {
     data class Buf(val id: String, val url: String, val title: String, val path: String)
@@ -321,7 +324,8 @@ class LiveBufferService : Service() {
             wifi = (applicationContext.getSystemService(Context.WIFI_SERVICE) as android.net.wifi.WifiManager)
                 .createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF, "Nova:livebuffer").apply { setReferenceCounted(false); acquire() }
         }
-        worker = Thread({ save(d) }, "LiveBuffer").apply { isDaemon = true; start() }
+        val hls = HlsDownload.isHls(d.url)
+        worker = Thread({ if (hls) saveHls(d) else save(d) }, "LiveBuffer").apply { isDaemon = true; start() }
     }
 
     /**
@@ -579,5 +583,215 @@ class LiveBufferService : Service() {
         val last = b.size - 2 * 188 - 1
         for (i in 0..last) if (b[i] == 0x47.toByte() && b[i + 188] == 0x47.toByte() && b[i + 376] == 0x47.toByte()) return i
         return -1
+    }
+
+    /**
+     * 📼 Live engine for an HLS (.m3u8) channel: instead of saving a raw continuous MPEG-TS line (which [save]
+     * needs), this follows the live playlist itself — fetching only the segments not already saved, in order,
+     * one at a time (one connection to the provider, same as any single HLS player would use) — and writes them
+     * to the same indexed part files [save] writes, in the exact same format ("<offset> <len> <seconds>", plus
+     * " d" at a playlist discontinuity and " pN" once past file 1), so everything downstream — the player's own
+     * growing playlist ([com.nova.iptv.player.GrowingHlsList]), [com.nova.iptv.data.CastRelay]'s cast feed, file
+     * rotation / trimming to "Keep the last", and the pause/rewind window — treats this exactly like the
+     * MPEG-TS engine's buffer, with no changes needed on either side.
+     *
+     * This is what makes a single HLS channel shareable: before this, watching it locally (ExoPlayer's own HLS
+     * client, reading the raw provider playlist directly) and casting it to another TV ([CastRelay]'s own,
+     * separate HLS fetch) were two unrelated connections to the same provider at once — which a single-connection
+     * account refuses or throttles. Now there is exactly one HLS client per channel, this one, and both the local
+     * player and a TV cast read from what it saved.
+     */
+    private fun saveHls(d: DownloadItem) {
+        fun alive() = running && activeId == d.id
+        val app = applicationContext as NovaApp
+        val file = File(d.path)
+        file.parentFile?.mkdirs()
+        val index = HlsDownload.indexFile(d.path)
+        runCatching { index.delete() }
+        val keepSec = LiveBuffer.keepMin(this) * 60.0
+        val minFree = LiveRec.minFreeGb(this) * 1073741824L
+        val fileSec = LiveBuffer.fileSec(this).toDouble()
+        var lastSpace = 0L
+
+        class Part(val file: Int, val sec: Double)
+        val parts = ArrayDeque<Part>()
+        var dropped = 0
+        var deletedFiles = 0
+        var fileNo = 1
+        var written = 0L
+        var fileSecSoFar = 0.0
+        var out = FileOutputStream(file, true)
+
+        fun nextFile() {
+            fileNo++
+            out.close()
+            out = FileOutputStream(File(LiveRec.partPath(d.path, fileNo)), true)
+            written = 0L
+            fileSecSoFar = 0.0
+            Log.i("NovaTest", "LIVEBUF-HLS ${d.title}: file $fileNo")
+        }
+
+        fun trim() {
+            var kept = parts.sumOf { it.sec }
+            var drop = 0
+            var lowSpace = false
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastSpace > 30_000) {
+                lastSpace = now
+                val free = runCatching { android.os.StatFs(file.parentFile!!.absolutePath).availableBytes }.getOrDefault(-1L)
+                lowSpace = free in 0 until minFree
+            }
+            while (parts.size > 1 && kept - parts.first().sec >= keepSec && parts.first().file < fileNo) {
+                val p = parts.removeFirst(); kept -= p.sec; drop++
+                dropped++; LiveBuffer.droppedSec += p.sec
+            }
+            if (lowSpace && parts.isNotEmpty() && parts.first().file < fileNo) {
+                val f0 = parts.first().file
+                while (parts.isNotEmpty() && parts.first().file == f0) { val p = parts.removeFirst(); drop++; dropped++; LiveBuffer.droppedSec += p.sec }
+                Log.i("NovaTest", "LIVEBUF-HLS ${d.title}: low free space → oldest file deleted early")
+            }
+            if (drop > 0) {
+                FileWriter(index, true).use { it.write("drop $dropped\n") }
+                val firstFile = parts.firstOrNull()?.file ?: fileNo
+                while (deletedFiles + 1 < firstFile) {
+                    deletedFiles++
+                    runCatching { File(LiveRec.partPath(d.path, deletedFiles)).delete() }
+                    Log.i("NovaTest", "LIVEBUF-HLS ${d.title}: file $deletedFiles deleted (older than ${LiveBuffer.keepMin(this)} min)")
+                }
+            }
+        }
+
+        // ---------------------------------------------------------------- the playlist itself
+        class Key(val uri: String?, val iv: ByteArray?)
+        class SegRef(val url: String, val key: Key?, val sequence: Long, val seconds: Double, val disc: Boolean)
+        val keyBytes = HashMap<String, ByteArray>()
+        val attrRe = Regex("""([A-Z0-9-]+)=("[^"]*"|[^,]*)""")
+        fun attrs(line: String) = attrRe.findAll(line.substringAfter(':')).associate { it.groupValues[1] to it.groupValues[2].trim('"') }
+        fun resolve(base: String, ref: String) = if (ref.contains("://")) ref else runCatching { java.net.URI(base).resolve(ref).toString() }.getOrDefault(ref)
+        fun fetch(url: String): ByteArray {
+            val req = Request.Builder().url(url).header("User-Agent", app.storage.userAgent).build()
+            app.http.newCall(req).execute().use { r ->
+                if (!r.isSuccessful) throw IOException("Server returned HTTP ${r.code}")
+                return r.body?.bytes() ?: throw IOException("Empty response")
+            }
+        }
+        fun decrypt(bytes: ByteArray, seg: SegRef): ByteArray {
+            val k = seg.key ?: return bytes
+            val kb = keyBytes.getOrPut(k.uri ?: "") { fetch(k.uri ?: throw IOException("Missing key")) }
+            val iv = k.iv ?: ByteArray(16).also { b -> var s = seg.sequence; for (i in 15 downTo 8) { b[i] = (s and 0xff).toByte(); s = s shr 8 } }
+            val c = javax.crypto.Cipher.getInstance("AES/CBC/PKCS5Padding")
+            c.init(javax.crypto.Cipher.DECRYPT_MODE, javax.crypto.spec.SecretKeySpec(kb, "AES"), javax.crypto.spec.IvParameterSpec(iv))
+            return c.doFinal(bytes)
+        }
+
+        // A master list (several qualities) resolves once, to the best one — same choice HlsDownload makes.
+        var mediaUrl = d.url
+        try {
+            val text = String(fetch(mediaUrl))
+            if (text.contains("#EXT-X-STREAM-INF")) {
+                val lines = text.lines().map { it.trim() }
+                var best: String? = null
+                var bestBw = -1L
+                lines.forEachIndexed { i, l ->
+                    if (l.startsWith("#EXT-X-STREAM-INF")) {
+                        val bw = attrs(l)["BANDWIDTH"]?.toLongOrNull() ?: 0
+                        val next = lines.drop(i + 1).firstOrNull { it.isNotEmpty() && !it.startsWith("#") }
+                        if (next != null && bw > bestBw) { bestBw = bw; best = next }
+                    }
+                }
+                best?.let { mediaUrl = resolve(mediaUrl, it) }
+            }
+        } catch (e: Exception) {
+            Log.w("NovaTest", "LIVEBUF-HLS ${d.title}: couldn't read the list yet (${e.message}), trying as the media list")
+        }
+
+        var lastSeq = -1L
+        var initWritten = false
+        var failures = 0
+        var speedAt = SystemClock.elapsedRealtime()
+        var speedBytes = 0L
+        var totalBytes = 0L
+        try {
+            while (alive()) {
+                try {
+                    val text = String(fetch(mediaUrl))
+                    var seq = 0L
+                    var key: Key? = null
+                    var initUrl: String? = null
+                    var discPending = false
+                    var secs = 0.0
+                    val found = ArrayList<SegRef>()
+                    text.lines().map { it.trim() }.forEach { l ->
+                        when {
+                            l.startsWith("#EXT-X-MEDIA-SEQUENCE") -> seq = l.substringAfter(':').trim().toLongOrNull() ?: 0
+                            l.startsWith("#EXT-X-KEY") -> {
+                                val a = attrs(l)
+                                val method = a["METHOD"] ?: "NONE"
+                                key = if (method == "NONE" || method.isEmpty()) null else Key(
+                                    a["URI"]?.let { resolve(mediaUrl, it) },
+                                    a["IV"]?.removePrefix("0x")?.removePrefix("0X")
+                                        ?.let { hex -> hex.padStart(32, '0').chunked(2).map { h -> h.toInt(16).toByte() }.toByteArray() })
+                            }
+                            l.startsWith("#EXT-X-MAP") -> if (!initWritten) initUrl = attrs(l)["URI"]?.let { resolve(mediaUrl, it) }
+                            l.startsWith("#EXT-X-DISCONTINUITY") -> discPending = true
+                            l.startsWith("#EXTINF") -> secs = l.substringAfter(':').substringBefore(',').trim().toDoubleOrNull() ?: 0.0
+                            l.isNotEmpty() && !l.startsWith("#") -> {
+                                found += SegRef(resolve(mediaUrl, l), key, seq, secs, discPending)
+                                seq++; secs = 0.0; discPending = false
+                            }
+                        }
+                    }
+                    val newOnes = found.filter { it.sequence > lastSeq }.sortedBy { it.sequence }
+                    if (initUrl != null && !initWritten && alive()) {
+                        val bytes = fetch(initUrl)
+                        out.write(bytes); out.flush()
+                        FileWriter(index, true).use { it.write("init ${bytes.size}\n") }
+                        written += bytes.size
+                    }
+                    initWritten = true
+                    for (s in newOnes) {
+                        if (!alive()) break
+                        val bytes = decrypt(fetch(s.url), s)
+                        if (fileSecSoFar >= fileSec) nextFile()
+                        out.write(bytes); out.flush()
+                        val tag = (if (s.disc && parts.isNotEmpty()) " d" else "") + (if (fileNo > 1) " p$fileNo" else "")
+                        FileWriter(index, true).use { it.write("$written ${bytes.size} ${"%.3f".format(s.seconds.coerceAtLeast(0.1))}$tag\n") }
+                        written += bytes.size
+                        totalBytes += bytes.size
+                        fileSecSoFar += s.seconds
+                        parts.addLast(Part(fileNo, s.seconds))
+                        lastSeq = s.sequence
+                        failures = 0
+                        LiveBuffer.savedSec = parts.sumOf { it.sec } + LiveBuffer.droppedSec
+                        val tNow = SystemClock.elapsedRealtime()
+                        speedBytes += bytes.size
+                        if (tNow - speedAt >= 2000) {
+                            val bps = speedBytes * 1000.0 / (tNow - speedAt)
+                            LiveBuffer.arrivalBps = if (LiveBuffer.arrivalBps == 0.0) bps else LiveBuffer.arrivalBps * 0.6 + bps * 0.4
+                            if (LiveBuffer.savedSec > 5) LiveBuffer.mediaBps = totalBytes / LiveBuffer.savedSec
+                            speedAt = tNow; speedBytes = 0
+                        }
+                        trim()
+                    }
+                    // Poll again roughly a segment's length from now (so this isn't hammering the provider).
+                    val wait = (newOnes.lastOrNull()?.seconds?.takeIf { it > 0 } ?: 4.0)
+                    Thread.sleep((wait * 1000).toLong().coerceIn(1000L, 8000L))
+                } catch (e: Exception) {
+                    if (!alive()) break
+                    failures++
+                    Log.i("NovaTest", "LIVEBUF-HLS ${d.title}: ${e.message}")
+                    Thread.sleep(minOf(1000L * failures, 8000L))
+                }
+            }
+        } catch (e: Exception) {
+            Log.w("NovaTest", "LIVEBUF-HLS failed ${d.title}: ${e.message}")
+        } finally {
+            runCatching { out.close() }
+            Log.i("NovaTest", "LIVEBUF-HLS ended ${d.title}: ${parts.size} parts kept, $dropped dropped, $fileNo files")
+            if (LiveBuffer.current?.id != d.id && LiveBuffer.keepId != d.id) {
+                runCatching { file.parentFile?.deleteRecursively() }
+                DownloadCenter.remove(d.id, deleteFile = false)
+            }
+        }
     }
 }

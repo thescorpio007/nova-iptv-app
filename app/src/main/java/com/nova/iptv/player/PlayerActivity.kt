@@ -1013,9 +1013,10 @@ class PlayerActivity : ComponentActivity() {
             return
         }
 
-        // 📼 Live engine: the channel is saved behind the scenes as .ts parts and played from there (classic look).
-        // Another channel's hidden files are deleted; the same channel's buffer is kept (quiet restarts, coming back).
-        if (item.isLive && !item.isHls && app.storage.liveDiskBuffer && LiveBuffer.on(this)) LiveBuffer.start(this, item)
+        // 📼 Live engine: the channel is saved behind the scenes (.ts parts, or real HLS segments for an HLS
+        // channel) and played from there (classic look). Another channel's hidden files are deleted; the same
+        // channel's buffer is kept (quiet restarts, coming back).
+        if (item.isLive && app.storage.liveDiskBuffer && LiveBuffer.on(this)) LiveBuffer.start(this, item)
         else if (LiveBuffer.activeFor(item.url) == null) LiveBuffer.stop(this)
         LiveBuffer.playerHolds = LiveBuffer.activeFor(item.url)
 
