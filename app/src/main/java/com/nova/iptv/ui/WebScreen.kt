@@ -43,6 +43,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
@@ -2336,14 +2337,25 @@ private fun MyBlockedContent() {
         Text("Addresses you blocked with ⛔ in the “Open this link?” popup. They are blocked everywhere, with Nova's lists. Restore one if a site you need stops working.",
             fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (mine.isEmpty()) Text("None yet.", fontSize = 13.sp)
-        mine.forEach { m ->
-            Row(Modifier.fillMaxWidth().background(Color(0x22FFFFFF), RoundedCornerShape(10.dp)).padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text((if (m.auto) "🧠 " else "⛔ ") + m.host, fontSize = 13.sp, fontWeight = FontWeight.Bold, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
-                    Text("blocked " + df.format(java.util.Date(m.at)) + (if (m.from.isNotBlank()) " · from ${m.from}" else "") + " · stopped ${m.count}×" + (if (m.auto) " · learned" else ""),
-                        fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        // A fixed-height, genuinely scrollable box for the list itself (was an unbounded Column before, relying
+        // on the whole Web ⚙ settings page scrolling past everything else) — same draggable bar + ▲/▼ jump
+        // arrows already used for the Grabbed-videos list and the sign-in/welcome screens (Scrollbars.kt).
+        if (mine.isNotEmpty()) {
+            val blockedScroll = rememberScrollState()
+            Column(
+                Modifier.fillMaxWidth().heightIn(max = 280.dp).verticalScroll(blockedScroll).scrollBar(blockedScroll).padding(end = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                mine.forEach { m ->
+                    Row(Modifier.fillMaxWidth().background(Color(0x22FFFFFF), RoundedCornerShape(10.dp)).padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text((if (m.auto) "🧠 " else "⛔ ") + m.host, fontSize = 13.sp, fontWeight = FontWeight.Bold, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
+                            Text("blocked " + df.format(java.util.Date(m.at)) + (if (m.from.isNotBlank()) " · from ${m.from}" else "") + " · stopped ${m.count}×" + (if (m.auto) " · learned" else ""),
+                                fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        SmallButton("↺ Restore", { AdBlock.restore(m.host) })
+                    }
                 }
-                SmallButton("↺ Restore", { AdBlock.restore(m.host) })
             }
         }
         androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
