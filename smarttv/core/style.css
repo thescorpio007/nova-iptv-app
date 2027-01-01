@@ -72,7 +72,15 @@ html, body { width: 100%; height: 100%; background: #0b0b0c; color: #f2f2f2; ove
   display: flex; align-items: center; gap: 3vw; z-index: 2; pointer-events: none;
 }
 #playerTopBar .btn { pointer-events: auto; flex-shrink: 0; }
-#playerTitle { font-size: 2.6vh; font-weight: 500; }
+#playerTitle { font-size: 2.6vh; font-weight: 500; flex: 1; }
+#volControls { display: flex; gap: 1.4vw; pointer-events: auto; flex-shrink: 0; margin-left: auto; }
+.vol-btn {
+  width: 6vh; height: 6vh; min-width: 44px; min-height: 44px; border-radius: 50%;
+  border: 2px solid #3a3a3c; background: #1c1c1e; color: #fff;
+  font-size: 3.2vh; line-height: 1; display: flex; align-items: center; justify-content: center;
+  cursor: pointer; user-select: none;
+}
+.vol-btn:active { border-color: #e24b4a; background: #2a1a1a; }
 #playerHint {
   position: absolute; left: 5vw; right: 5vw; top: 14vh; z-index: 2;
   color: #9a9a9a; font-size: 2vh; text-align: center;

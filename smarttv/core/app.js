@@ -301,6 +301,10 @@ function boot() {
   // Touch devices (a phone used to test this, or a TV browser with a touchscreen remote) have no
   // hardware Back key, so give them an on-screen way to leave the player too.
   $('playerBackBtn').addEventListener('click', function () { stopPlayback(); showScreen('channels'); });
+  // Big, TV-remote/touch-friendly volume buttons — the control bar's own slider is small and fiddly
+  // to hit precisely, especially on a TV remote's D-pad, so these give a simple, large step instead.
+  $('volDownBtn').addEventListener('click', function () { if (player) player.volume(Math.max(0, player.volume() - 0.1)); });
+  $('volUpBtn').addEventListener('click', function () { if (player) player.volume(Math.min(1, player.volume() + 0.1)); });
   [$('fServer'), $('fUser'), $('fPass')].forEach(function (el, i) {
     el.addEventListener('click', function () { setFocus(loginFocusables(), i); });
   });
