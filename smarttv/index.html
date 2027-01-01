@@ -37,10 +37,27 @@
 
   <div id="channelsScreen" class="screen">
     <div class="brand">Designed by A.H &middot; <b>Nova IPTV</b></div>
-    <div class="top"><h2>Live TV</h2></div>
-    <div id="catRow"></div>
-    <div id="channelList"></div>
-    <div id="statusLine"></div>
+    <div id="topNav">
+      <div class="nav-tab active" data-tab="live">&#128250; Live TV</div>
+      <div class="nav-tab" data-tab="films">&#127916; Films</div>
+      <div class="nav-tab" data-tab="series">&#128218; Series</div>
+      <div class="nav-tab" data-tab="settings">&#9881; Settings</div>
+    </div>
+
+    <div id="tabLive" class="tab-view active">
+      <div id="catRow"></div>
+      <div id="channelList"></div>
+      <div id="statusLine"></div>
+    </div>
+    <div id="tabFilms" class="tab-view placeholder-tab">
+      <div class="placeholder">Films isn't built yet — this tab is here so the navigation is in place first.</div>
+    </div>
+    <div id="tabSeries" class="tab-view placeholder-tab">
+      <div class="placeholder">Series isn't built yet — this tab is here so the navigation is in place first.</div>
+    </div>
+    <div id="tabSettings" class="tab-view placeholder-tab">
+      <div class="placeholder">Settings isn't built yet — this tab is here so the navigation is in place first.</div>
+    </div>
   </div>
 
   <div id="playerScreen" class="screen">
