@@ -12,7 +12,7 @@
 <!-- ?v=N cache-busts style.css/app.js — bump N on every deploy that touches either file, or a
      browser can keep serving an old cached copy alongside the new HTML (this caused the nav bar
      to show unstyled once already, from caching across several quick redeploys in one session). -->
-<link rel="stylesheet" href="style.css?v=2">
+<link rel="stylesheet" href="style.css?v=3">
 </head>
 <body>
 <div id="app">
@@ -48,18 +48,50 @@
     </div>
 
     <div id="tabLive" class="tab-view active">
-      <div id="catRow"></div>
-      <div id="channelList"></div>
-      <div id="statusLine"></div>
+      <div id="catRow" class="cat-row"></div>
+      <div id="channelList" class="item-list"></div>
+      <div id="statusLine" class="status-line"></div>
     </div>
-    <div id="tabFilms" class="tab-view placeholder-tab">
-      <div class="placeholder">Films isn't built yet — this tab is here so the navigation is in place first.</div>
+
+    <div id="tabFilms" class="tab-view">
+      <div id="filmCatRow" class="cat-row"></div>
+      <div id="filmList" class="item-list"></div>
+      <div id="filmStatusLine" class="status-line"></div>
     </div>
-    <div id="tabSeries" class="tab-view placeholder-tab">
-      <div class="placeholder">Series isn't built yet — this tab is here so the navigation is in place first.</div>
+
+    <div id="tabSeries" class="tab-view">
+      <div id="seriesCatRow" class="cat-row"></div>
+      <div id="seriesList" class="item-list"></div>
+      <div id="seriesStatusLine" class="status-line"></div>
     </div>
+
     <div id="tabSettings" class="tab-view placeholder-tab">
-      <div class="placeholder">Settings isn't built yet — this tab is here so the navigation is in place first.</div>
+      <div id="accountList" class="item-list"></div>
+      <div id="addAccountBtn" class="btn">+ Add account</div>
+      <div id="accountForm" class="hidden">
+        <h3 id="accFormTitle">Add account</h3>
+        <div class="field">
+          <label for="accName">Name (just for your own reference)</label>
+          <input id="accName" type="text" placeholder="e.g. Main account">
+        </div>
+        <div class="field">
+          <label for="accServer">Server URL</label>
+          <input id="accServer" type="text" placeholder="http://server:port">
+        </div>
+        <div class="field">
+          <label for="accUser">Username</label>
+          <input id="accUser" type="text" placeholder="username">
+        </div>
+        <div class="field">
+          <label for="accPass">Password</label>
+          <input id="accPass" type="password" placeholder="password">
+        </div>
+        <div id="accFormError"></div>
+        <div class="form-actions">
+          <div id="accCancelBtn" class="btn">Cancel</div>
+          <div id="accSaveBtn" class="btn">Save</div>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -78,6 +110,6 @@
 
 </div>
 <script src="https://cdn.jsdelivr.net/npm/video.js@8/dist/video.min.js"></script>
-<script src="app.js?v=2"></script>
+<script src="app.js?v=3"></script>
 </body>
 </html>
