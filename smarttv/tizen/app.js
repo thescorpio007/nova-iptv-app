@@ -179,11 +179,29 @@ function renderChannels() {
  * loaded from a CDN in index.html; this just picks whichever path the current browser supports. */
 var hlsInstance = null;
 
+function showPlayerError(msg) {
+  var hint = $('playerHint');
+  hint.textContent = msg;
+  hint.style.color = '#ff6b6b';
+}
+
 function playChannel(ch) {
   showScreen('player');
   $('playerTitle').textContent = ch.name || 'Channel';
+  var hint = $('playerHint');
+  hint.style.color = '';
+  hint.textContent = 'Loading…';
   var video = $('video');
   var url = streamUrl(state.account, ch.stream_id);
+
+  // A plain <video> gives no useful reason when a stream fails — this is the only signal we get
+  // for the native-HLS path (Tizen/webOS/Safari). Without it, a broken stream is just a black
+  // screen forever with no clue why.
+  video.onerror = function () {
+    var code = video.error ? video.error.code : 0;
+    var reason = { 1: 'playback aborted', 2: 'network error', 3: 'the stream could not be decoded', 4: 'the source isn’t supported' }[code] || 'unknown error';
+    showPlayerError('Could not play this channel (' + reason + '). The server may not support this format, or is blocking this connection.');
+  };
 
   if (video.canPlayType('application/vnd.apple.mpegurl')) {
     // Native HLS support (Tizen, webOS, Safari/WebKit TV browsers).
@@ -191,10 +209,22 @@ function playChannel(ch) {
   } else if (window.Hls && Hls.isSupported()) {
     // Chromium-based browsers (Chrome, most Android browsers) — hls.js fallback.
     hlsInstance = new Hls();
+    hlsInstance.on(Hls.Events.ERROR, function (event, data) {
+      if (!data.fatal) return; // hls.js retries plenty of non-fatal errors on its own
+      var reason =
+        data.type === 'networkError' ? 'could not reach the stream (' + (data.details || 'network error') + ')' :
+        data.type === 'mediaError' ? 'the stream could not be decoded (' + (data.details || 'media error') + ')' :
+        (data.details || 'unknown error');
+      showPlayerError('Could not play this channel: ' + reason + '.');
+    });
+    hlsInstance.on(Hls.Events.MANIFEST_PARSED, function () {
+      hint.style.color = '';
+      hint.textContent = 'Back to return to the channel list';
+    });
     hlsInstance.loadSource(url);
     hlsInstance.attachMedia(video);
   } else {
-    $('playerHint').textContent = 'This browser cannot play HLS video at all — try a different browser.';
+    showPlayerError('This browser cannot play HLS video at all — try a different browser.');
     return;
   }
   video.play().catch(function () { /* autoplay can be blocked until a user gesture; the tap/Enter that got us here counts as one on most browsers */ });
