@@ -12,7 +12,7 @@
 <!-- ?v=N cache-busts style.css/app.js — bump N on every deploy that touches either file, or a
      browser can keep serving an old cached copy alongside the new HTML (this caused the nav bar
      to show unstyled once already, from caching across several quick redeploys in one session). -->
-<link rel="stylesheet" href="style.css?v=4">
+<link rel="stylesheet" href="style.css?v=5">
 </head>
 <body>
 <div id="app">
@@ -60,18 +60,21 @@
     </div>
 
     <div id="tabLive" class="tab-view active">
+      <input id="liveSearch" class="search-input" placeholder="Search live channels across all accounts…">
       <div id="catRow" class="cat-row"></div>
       <div id="channelList" class="item-list"></div>
       <div id="statusLine" class="status-line"></div>
     </div>
 
     <div id="tabFilms" class="tab-view">
+      <input id="filmSearch" class="search-input" placeholder="Search films across all accounts…">
       <div id="filmCatRow" class="cat-row"></div>
       <div id="filmList" class="item-list"></div>
       <div id="filmStatusLine" class="status-line"></div>
     </div>
 
     <div id="tabSeries" class="tab-view">
+      <input id="seriesSearch" class="search-input" placeholder="Search series across all accounts…">
       <div id="seriesCatRow" class="cat-row"></div>
       <div id="seriesList" class="item-list"></div>
       <div id="seriesStatusLine" class="status-line"></div>
@@ -138,6 +141,6 @@
 
 </div>
 <script src="https://cdn.jsdelivr.net/npm/video.js@8/dist/video.min.js"></script>
-<script src="app.js?v=4"></script>
+<script src="app.js?v=5"></script>
 </body>
 </html>

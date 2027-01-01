@@ -17,6 +17,12 @@ var state = {
   seriesEpisodes: [],       // flattened [{id, label, container_extension}] for the open series
   filmsLoaded: false, seriesLoaded: false,
 
+  // Search (per tab): null = browsing normally; an array = these are the current search matches,
+  // which both rendering and keyboard/tap dispatch read from instead of the normal lists above.
+  searchResultsByTab: { live: null, films: null, series: null },
+  // Full, uncategorized per-account catalogs, fetched once and cached — the search index.
+  fullLiveCache: {}, fullFilmCache: {}, fullSeriesCache: {},
+
   activeTab: 'live',      // 'live' | 'films' | 'series' | 'settings'
   focusGroup: 'field',    // 'field' | 'nav' | 'cat' | 'channel'
   focusIndex: 0,
@@ -136,13 +142,16 @@ function tryLogin() {
     return;
   }
   var creds = { server: server, user: user, pass: pass };
-  signIn(creds).then(function (ok) {
+  // noLoad: the account must be pushed into accountsStore.accounts BEFORE loadCategories() runs,
+  // since content is now fetched by merging every saved account — calling it any earlier would
+  // merge over an accounts list that doesn't contain this (first) account yet.
+  signIn(creds, { noLoad: true }).then(function (ok) {
     if (!ok) return;
-    // First-time sign-in becomes the first saved account.
     var id = 'acc_' + Date.now();
     state.accountsStore.accounts.push({ id: id, name: 'Account 1', server: creds.server, user: creds.user, pass: creds.pass });
     state.accountsStore.activeId = id;
     saveAccountsStore();
+    loadCategories();
   });
 }
 
@@ -176,31 +185,41 @@ function getActiveAccount() {
 function renderAccountList() {
   var list = $('accountList');
   list.innerHTML = '';
+  // All saved accounts are merged together in Live TV/Films/Series (like the Android app) — there's
+  // no single "active" account to switch to, so every account here just gets Edit and Delete.
   state.accountsStore.accounts.forEach(function (a) {
     var row = document.createElement('div');
-    row.className = 'account-row' + (a.id === state.accountsStore.activeId ? ' active' : '');
+    row.className = 'account-row';
     var info = document.createElement('div');
     info.className = 'acc-info';
-    info.innerHTML = '<div class="acc-name">' + (a.name || 'Account') + (a.id === state.accountsStore.activeId ? ' (in use)' : '') +
+    info.innerHTML = '<div class="acc-name">' + (a.name || 'Account') +
       '</div><div class="acc-server">' + a.server + ' &middot; ' + a.user + '</div>';
     var actions = document.createElement('div');
     actions.className = 'acc-actions';
-    var useBtn = document.createElement('div');
-    useBtn.className = 'btn'; useBtn.textContent = 'Use';
-    useBtn.addEventListener('click', function () { useAccount(a.id); });
     var editBtn = document.createElement('div');
     editBtn.className = 'btn'; editBtn.textContent = 'Edit';
     editBtn.addEventListener('click', function () { openAccountForm(a.id); });
     var delBtn = document.createElement('div');
     delBtn.className = 'btn'; delBtn.textContent = 'Delete';
     delBtn.addEventListener('click', function () { deleteAccount(a.id); });
-    actions.appendChild(useBtn); actions.appendChild(editBtn); actions.appendChild(delBtn);
+    actions.appendChild(editBtn); actions.appendChild(delBtn);
     row.appendChild(info); row.appendChild(actions);
     list.appendChild(row);
   });
   if (!state.accountsStore.accounts.length) {
     list.innerHTML = '<div class="placeholder">No accounts yet — add one below.</div>';
   }
+}
+
+// Called after any account is added, edited or removed — since every tab's content is a merge of
+// every account, a change to the account list means Live/Films/Series all need fresh data.
+function refreshAllContent() {
+  state.filmsLoaded = false; state.seriesLoaded = false;
+  state.fullLiveCache = {}; state.fullFilmCache = {}; state.fullSeriesCache = {};
+  state.searchResultsByTab = { live: null, films: null, series: null };
+  loadCategories();
+  if (state.activeTab === 'films') { state.filmsLoaded = true; loadFilmCategories(); }
+  if (state.activeTab === 'series') { state.seriesLoaded = true; loadSeriesCategories(); }
 }
 
 function openAccountForm(editId) {
@@ -234,44 +253,29 @@ function saveAccountForm() {
     if (state.editingAccountId) {
       var existing = getAccountById(state.editingAccountId);
       existing.name = name; existing.server = server; existing.user = user; existing.pass = pass;
-      if (existing.id === state.accountsStore.activeId) state.account = creds; // active account's creds changed
     } else {
       var id = 'acc_' + Date.now();
       state.accountsStore.accounts.push({ id: id, name: name, server: server, user: user, pass: pass });
-      if (!state.accountsStore.activeId) { state.accountsStore.activeId = id; state.account = creds; loadCategories(); }
+      if (!state.accountsStore.activeId) state.accountsStore.activeId = id; // kept for legacy compatibility only
     }
     saveAccountsStore();
     renderAccountList();
     closeAccountForm();
-  });
-}
-
-function useAccount(id) {
-  var a = getAccountById(id);
-  if (!a) return;
-  state.accountsStore.activeId = id;
-  saveAccountsStore();
-  renderAccountList();
-  // Switching accounts resets every tab's content — Films/Series belonged to the previous account.
-  state.filmsLoaded = false; state.seriesLoaded = false;
-  state.categories = []; state.films = []; state.seriesList = [];
-  signIn({ server: a.server, user: a.user, pass: a.pass }, { noLoad: true }).then(function (ok) {
-    if (ok) selectTab('live');
+    refreshAllContent();
   });
 }
 
 function deleteAccount(id) {
   var a = getAccountById(id);
   if (!a || !confirm('Remove "' + a.name + '" (' + a.server + ')? This can\u2019t be undone.')) return;
-  state.accountsStore.accounts = state.accountsStore.accounts.filter(function (a) { return a.id !== id; });
+  state.accountsStore.accounts = state.accountsStore.accounts.filter(function (acc) { return acc.id !== id; });
   if (state.accountsStore.activeId === id) {
     var next = state.accountsStore.accounts[0];
     state.accountsStore.activeId = next ? next.id : null;
-    if (next) { state.account = { server: next.server, user: next.user, pass: next.pass }; signIn(state.account, { silent: true, noLoad: true }); }
-    else { state.account = null; }
   }
   saveAccountsStore();
   renderAccountList();
+  refreshAllContent();
 }
 
 /* ---------- Top navigation (Live TV / Films / Series / Settings) ---------- */
@@ -296,44 +300,62 @@ function selectTab(name) {
   }
 }
 
-/* ---------- Channel list ---------- */
+/* ---------- Merged multi-account content (Live TV / Films / Series) ----------
+ * Like the Android app, every saved account's content is merged together rather than switching
+ * between one "active" account at a time: categories from every account appear in the same row
+ * (labelled "AccountName · CategoryName" once there's more than one account), and each item
+ * (channel/film/series) carries its own __account so playback/search always use the right creds —
+ * state.account is no longer used for content, only kept for backward compatibility elsewhere. */
+function allAccounts() { return state.accountsStore.accounts; }
+
+function fetchAllAccounts(action, extra) {
+  // Fetches the same action from every account in parallel and merges the results, tagging each
+  // with which account it came from. A single account's failure doesn't block the others.
+  return Promise.all(allAccounts().map(function (acc) {
+    return xtreamFetch(apiUrl(acc, action, extra)).then(function (items) {
+      return (items || []).map(function (it) { it.__account = acc; return it; });
+    }).catch(function () { return []; });
+  })).then(function (lists) { return [].concat.apply([], lists); });
+}
+
+/* ---------- Live TV ---------- */
 function loadCategories() {
   showScreen('channels');
   $('statusLine').textContent = 'Loading categories…';
-  xtreamFetch(apiUrl(state.account, 'get_live_categories', null)).then(function (cats) {
-    state.categories = cats || [];
+  fetchAllAccounts('get_live_categories', null).then(function (cats) {
+    state.categories = cats;
     renderCategories();
-    if (state.categories.length) selectCategory(state.categories[0].category_id);
-    else { $('statusLine').textContent = 'No live categories on this account.'; }
-  }).catch(function (err) {
-    $('statusLine').textContent = 'Could not load categories (' + err.message + ').';
+    if (state.categories.length) selectCategory(state.categories[0]);
+    else $('statusLine').textContent = 'No live categories on any account.';
   });
 }
 
 function renderCategories() {
   var row = $('catRow');
   row.innerHTML = '';
-  state.categories.forEach(function (c) {
+  var multi = allAccounts().length > 1;
+  state.categories.forEach(function (c, idx) {
     var pill = document.createElement('div');
-    pill.className = 'cat-pill' + (c.category_id === state.selectedCat ? ' selected' : '');
-    pill.textContent = c.category_name;
-    pill.dataset.catId = c.category_id;
+    pill.className = 'cat-pill' + (c === state.selectedCat ? ' selected' : '');
+    pill.textContent = multi ? (c.__account.name + ' \u00b7 ' + c.category_name) : c.category_name;
+    pill.dataset.idx = idx;
     pill.addEventListener('click', function () {
       state.focusGroup = 'cat';
-      setFocus(catFocusables(), state.categories.indexOf(c));
-      selectCategory(c.category_id);
+      setFocus(catFocusables(), idx);
+      selectCategory(c);
     });
     row.appendChild(pill);
   });
 }
 
-function selectCategory(catId) {
-  state.selectedCat = catId;
+function selectCategory(cat) {
+  state.selectedCat = cat;
+  state.searchResultsByTab.live = null;
   renderCategories();
   $('statusLine').textContent = 'Loading channels…';
-  xtreamFetch(apiUrl(state.account, 'get_live_streams', '&category_id=' + encodeURIComponent(catId)))
+  xtreamFetch(apiUrl(cat.__account, 'get_live_streams', '&category_id=' + encodeURIComponent(cat.category_id)))
     .then(function (streams) {
-      state.channels = streams || [];
+      state.channels = (streams || []).map(function (ch) { ch.__account = cat.__account; return ch; });
       renderChannels();
       $('statusLine').textContent = state.channels.length + ' channel(s)';
       state.focusGroup = 'channel';
@@ -344,59 +366,50 @@ function selectCategory(catId) {
 }
 
 function renderChannels() {
-  var list = $('channelList');
-  list.innerHTML = '';
-  state.channels.forEach(function (ch, i) {
-    var row = document.createElement('div');
-    row.className = 'channel-row';
-    row.dataset.streamId = ch.stream_id;
-    row.innerHTML = '<span class="channel-num">' + (i + 1) + '</span><span>' + (ch.name || 'Channel') + '</span>';
-    row.addEventListener('click', function () {
-      state.focusGroup = 'channel';
-      setFocus(channelFocusables(), i);
-      playChannel(ch);
-    });
-    list.appendChild(row);
-  });
+  renderItemRows($('channelList'), state.channels, function (ch) { return ch.name || 'Channel'; }, playChannel);
 }
 
-/* ---------- Films (VOD) — same shape as Live TV: categories, then a list, then play ---------- */
+function playChannel(ch) {
+  playItem(streamUrl(ch.__account, ch.stream_id), ch.name || 'Channel', 'm3u8');
+}
+
+/* ---------- Films (VOD) ---------- */
 function loadFilmCategories() {
   $('filmStatusLine').textContent = 'Loading categories…';
-  xtreamFetch(apiUrl(state.account, 'get_vod_categories', null)).then(function (cats) {
-    state.filmCategories = cats || [];
+  fetchAllAccounts('get_vod_categories', null).then(function (cats) {
+    state.filmCategories = cats;
     renderFilmCategories();
-    if (state.filmCategories.length) selectFilmCategory(state.filmCategories[0].category_id);
-    else $('filmStatusLine').textContent = 'No film categories on this account.';
-  }).catch(function (err) {
-    $('filmStatusLine').textContent = 'Could not load categories (' + err.message + ').';
+    if (state.filmCategories.length) selectFilmCategory(state.filmCategories[0]);
+    else $('filmStatusLine').textContent = 'No film categories on any account.';
   });
 }
 
 function renderFilmCategories() {
   var row = $('filmCatRow');
   row.innerHTML = '';
-  state.filmCategories.forEach(function (c) {
+  var multi = allAccounts().length > 1;
+  state.filmCategories.forEach(function (c, idx) {
     var pill = document.createElement('div');
-    pill.className = 'cat-pill' + (c.category_id === state.selectedFilmCat ? ' selected' : '');
-    pill.textContent = c.category_name;
-    pill.dataset.catId = c.category_id;
+    pill.className = 'cat-pill' + (c === state.selectedFilmCat ? ' selected' : '');
+    pill.textContent = multi ? (c.__account.name + ' \u00b7 ' + c.category_name) : c.category_name;
+    pill.dataset.idx = idx;
     pill.addEventListener('click', function () {
       state.focusGroup = 'cat';
-      setFocus(catFocusables(), state.filmCategories.indexOf(c));
-      selectFilmCategory(c.category_id);
+      setFocus(catFocusables(), idx);
+      selectFilmCategory(c);
     });
     row.appendChild(pill);
   });
 }
 
-function selectFilmCategory(catId) {
-  state.selectedFilmCat = catId;
+function selectFilmCategory(cat) {
+  state.selectedFilmCat = cat;
+  state.searchResultsByTab.films = null;
   renderFilmCategories();
   $('filmStatusLine').textContent = 'Loading films…';
-  xtreamFetch(apiUrl(state.account, 'get_vod_streams', '&category_id=' + encodeURIComponent(catId)))
+  xtreamFetch(apiUrl(cat.__account, 'get_vod_streams', '&category_id=' + encodeURIComponent(cat.category_id)))
     .then(function (items) {
-      state.films = items || [];
+      state.films = (items || []).map(function (f) { f.__account = cat.__account; return f; });
       renderFilmList();
       $('filmStatusLine').textContent = state.films.length + ' film(s)';
       state.focusGroup = 'channel';
@@ -407,64 +420,52 @@ function selectFilmCategory(catId) {
 }
 
 function renderFilmList() {
-  var list = $('filmList');
-  list.innerHTML = '';
-  state.films.forEach(function (f, i) {
-    var row = document.createElement('div');
-    row.className = 'channel-row';
-    row.innerHTML = '<span class="channel-num">' + (i + 1) + '</span><span>' + (f.name || 'Film') + '</span>';
-    row.addEventListener('click', function () {
-      state.focusGroup = 'channel';
-      setFocus(channelFocusables(), i);
-      playVod(f);
-    });
-    list.appendChild(row);
-  });
+  renderItemRows($('filmList'), state.films, function (f) { return f.name || 'Film'; }, playVod);
 }
 
 function playVod(f) {
   var ext = f.container_extension || 'mp4';
-  playItem(movieUrl(state.account, f.stream_id, ext), f.name || 'Film', ext);
+  playItem(movieUrl(f.__account, f.stream_id, ext), f.name || 'Film', ext);
 }
 
 /* ---------- Series — categories, then series, then (one level deeper) episodes ---------- */
 function loadSeriesCategories() {
   $('seriesStatusLine').textContent = 'Loading categories…';
-  xtreamFetch(apiUrl(state.account, 'get_series_categories', null)).then(function (cats) {
-    state.seriesCategories = cats || [];
+  fetchAllAccounts('get_series_categories', null).then(function (cats) {
+    state.seriesCategories = cats;
     renderSeriesCategories();
-    if (state.seriesCategories.length) selectSeriesCategory(state.seriesCategories[0].category_id);
-    else $('seriesStatusLine').textContent = 'No series categories on this account.';
-  }).catch(function (err) {
-    $('seriesStatusLine').textContent = 'Could not load categories (' + err.message + ').';
+    if (state.seriesCategories.length) selectSeriesCategory(state.seriesCategories[0]);
+    else $('seriesStatusLine').textContent = 'No series categories on any account.';
   });
 }
 
 function renderSeriesCategories() {
   var row = $('seriesCatRow');
   row.innerHTML = '';
-  state.seriesCategories.forEach(function (c) {
+  var multi = allAccounts().length > 1;
+  state.seriesCategories.forEach(function (c, idx) {
     var pill = document.createElement('div');
-    pill.className = 'cat-pill' + (c.category_id === state.selectedSeriesCat ? ' selected' : '');
-    pill.textContent = c.category_name;
-    pill.dataset.catId = c.category_id;
+    pill.className = 'cat-pill' + (c === state.selectedSeriesCat ? ' selected' : '');
+    pill.textContent = multi ? (c.__account.name + ' \u00b7 ' + c.category_name) : c.category_name;
+    pill.dataset.idx = idx;
     pill.addEventListener('click', function () {
       state.focusGroup = 'cat';
-      setFocus(catFocusables(), state.seriesCategories.indexOf(c));
-      selectSeriesCategory(c.category_id);
+      setFocus(catFocusables(), idx);
+      selectSeriesCategory(c);
     });
     row.appendChild(pill);
   });
 }
 
-function selectSeriesCategory(catId) {
-  state.selectedSeriesCat = catId;
+function selectSeriesCategory(cat) {
+  state.selectedSeriesCat = cat;
   state.seriesMode = 'list';
+  state.searchResultsByTab.series = null;
   renderSeriesCategories();
   $('seriesStatusLine').textContent = 'Loading series…';
-  xtreamFetch(apiUrl(state.account, 'get_series', '&category_id=' + encodeURIComponent(catId)))
+  xtreamFetch(apiUrl(cat.__account, 'get_series', '&category_id=' + encodeURIComponent(cat.category_id)))
     .then(function (items) {
-      state.seriesList = items || [];
+      state.seriesList = (items || []).map(function (s) { s.__account = cat.__account; return s; });
       renderSeriesList();
       $('seriesStatusLine').textContent = state.seriesList.length + ' series';
       state.focusGroup = 'channel';
@@ -475,24 +476,12 @@ function selectSeriesCategory(catId) {
 }
 
 function renderSeriesList() {
-  var list = $('seriesList');
-  list.innerHTML = '';
-  state.seriesList.forEach(function (s, i) {
-    var row = document.createElement('div');
-    row.className = 'channel-row';
-    row.innerHTML = '<span class="channel-num">' + (i + 1) + '</span><span>' + (s.name || 'Series') + '</span>';
-    row.addEventListener('click', function () {
-      state.focusGroup = 'channel';
-      setFocus(channelFocusables(), i);
-      openSeries(s);
-    });
-    list.appendChild(row);
-  });
+  renderItemRows($('seriesList'), state.seriesList, function (s) { return s.name || 'Series'; }, openSeries);
 }
 
 function openSeries(s) {
   $('seriesStatusLine').textContent = 'Loading episodes…';
-  xtreamFetch(apiUrl(state.account, 'get_series_info', '&series_id=' + encodeURIComponent(s.series_id)))
+  xtreamFetch(apiUrl(s.__account, 'get_series_info', '&series_id=' + encodeURIComponent(s.series_id)))
     .then(function (info) {
       var flat = [];
       var seasons = (info && info.episodes) || {};
@@ -502,11 +491,13 @@ function openSeries(s) {
             id: ep.id,
             ext: (ep.container_extension || 'mp4'),
             label: 'S' + seasonNum + ' E' + (ep.episode_num || '?') + ' — ' + (ep.title || s.name),
+            __account: s.__account,
           });
         });
       });
       state.seriesEpisodes = flat;
       state.seriesMode = 'episodes';
+      state.searchResultsByTab.series = null; // opening a series (from search or browsing) returns to normal list-shaped nav
       renderEpisodeList(s.name);
       $('seriesStatusLine').textContent = flat.length + ' episode(s)';
       state.focusGroup = 'channel';
@@ -554,7 +545,71 @@ function seriesRowEnter(idx) {
 }
 
 function playEpisode(ep) {
-  playItem(episodeUrl(state.account, ep.id, ep.ext), ep.label, ep.ext);
+  playItem(episodeUrl(ep.__account, ep.id, ep.ext), ep.label, ep.ext);
+}
+
+// Shared row renderer for Live/Films/Series' normal (non-search) item lists.
+function renderItemRows(listEl, items, labelFn, onOpen) {
+  listEl.innerHTML = '';
+  items.forEach(function (it, i) {
+    var row = document.createElement('div');
+    row.className = 'channel-row';
+    row.innerHTML = '<span class="channel-num">' + (i + 1) + '</span><span>' + labelFn(it) + '</span>';
+    row.addEventListener('click', function () {
+      state.focusGroup = 'channel';
+      setFocus(channelFocusables(), i);
+      onOpen(it);
+    });
+    listEl.appendChild(row);
+  });
+}
+
+/* ---------- Search — searches every account's full catalog for the active tab, merged ----------
+ * Xtream panels return every item for an account when get_live_streams/get_vod_streams/get_series
+ * is called WITHOUT a category_id, so that's fetched once per account (cached) and used as the
+ * search index — cheaper than re-fetching on every keystroke, and matches the Android app's
+ * "search looks in all of them" behaviour. */
+var SEARCH_CONFIG = {
+  live: { action: 'get_live_streams', cache: 'fullLiveCache', status: 'statusLine', list: 'channelList', onOpen: playChannel },
+  films: { action: 'get_vod_streams', cache: 'fullFilmCache', status: 'filmStatusLine', list: 'filmList', onOpen: playVod },
+  series: { action: 'get_series', cache: 'fullSeriesCache', status: 'seriesStatusLine', list: 'seriesList', onOpen: openSeries },
+};
+
+function getFullList(cacheName, action, account) {
+  var cache = state[cacheName];
+  if (cache[account.id]) return Promise.resolve(cache[account.id]);
+  return xtreamFetch(apiUrl(account, action, null)).then(function (items) {
+    var list = (items || []).map(function (it) { it.__account = account; return it; });
+    cache[account.id] = list;
+    return list;
+  }).catch(function () { return []; });
+}
+
+function runSearch(tab, query) {
+  if (!query) { restoreNormalView(tab); return; }
+  var cfg = SEARCH_CONFIG[tab];
+  $(cfg.status).textContent = 'Searching…';
+  Promise.all(allAccounts().map(function (acc) { return getFullList(cfg.cache, cfg.action, acc); }))
+    .then(function (lists) {
+      var all = [].concat.apply([], lists);
+      var q = query.toLowerCase();
+      var matches = all.filter(function (it) { return (it.name || '').toLowerCase().indexOf(q) !== -1; });
+      state.searchResultsByTab[tab] = matches;
+      var multi = allAccounts().length > 1;
+      renderItemRows($(cfg.list), matches, function (it) {
+        return (multi ? '[' + it.__account.name + '] ' : '') + (it.name || '');
+      }, cfg.onOpen);
+      $(cfg.status).textContent = matches.length + ' result(s) for "' + query + '"';
+      state.focusGroup = 'channel';
+      setFocus(channelFocusables(), 0);
+    });
+}
+
+function restoreNormalView(tab) {
+  state.searchResultsByTab[tab] = null;
+  if (tab === 'live' && state.selectedCat) selectCategory(state.selectedCat);
+  else if (tab === 'films' && state.selectedFilmCat) selectFilmCategory(state.selectedFilmCat);
+  else if (tab === 'series' && state.selectedSeriesCat) selectSeriesCategory(state.selectedSeriesCat);
 }
 
 /* ---------- Playback ----------
@@ -606,10 +661,6 @@ function playItem(url, title, ext) {
   getPlayer().play().catch(function () { /* autoplay can be blocked until a user gesture; the tap/Enter that got us here counts as one on most browsers */ });
 }
 
-function playChannel(ch) {
-  playItem(streamUrl(state.account, ch.stream_id), ch.name || 'Channel', 'm3u8');
-}
-
 function stopPlayback() {
   if (player) { try { player.pause(); player.reset(); } catch (e) {} }
 }
@@ -646,14 +697,28 @@ function onLoginKey(e) {
 // Live/Films/Series all share the same cat-row → channel-row → Enter shape, so Enter's actual
 // effect is dispatched by which tab is active (Settings has no D-pad content nav — tap/click only
 // for now, since its account list/form is a different shape than a simple category+list).
-function catEnter(catId) {
-  if (state.activeTab === 'films') selectFilmCategory(catId);
-  else if (state.activeTab === 'series') selectSeriesCategory(catId);
-  else selectCategory(catId);
+// catId here is actually an index into the active tab's categories array (state.categories /
+// filmCategories / seriesCategories — see renderCategories' dataset.idx), since categories are now
+// merged-account objects rather than plain string ids.
+function catEnter(idx) {
+  if (state.activeTab === 'films') selectFilmCategory(state.filmCategories[idx]);
+  else if (state.activeTab === 'series') selectSeriesCategory(state.seriesCategories[idx]);
+  else selectCategory(state.categories[idx]);
 }
+
 function itemEnter(idx) {
-  if (state.activeTab === 'films') { var f = state.films[idx]; if (f) playVod(f); }
-  else if (state.activeTab === 'series') { seriesRowEnter(idx); }
+  var tab = state.activeTab;
+  var results = state.searchResultsByTab[tab];
+  if (results) {
+    var hit = results[idx];
+    if (!hit) return;
+    if (tab === 'films') playVod(hit);
+    else if (tab === 'series') openSeries(hit);
+    else playChannel(hit);
+    return;
+  }
+  if (tab === 'films') { var f = state.films[idx]; if (f) playVod(f); }
+  else if (tab === 'series') { seriesRowEnter(idx); }
   else { var ch = state.channels[idx]; if (ch) playChannel(ch); }
 }
 
@@ -673,7 +738,7 @@ function onChannelsKey(e) {
     else if (e.keyCode === 37) { setFocus(cats, state.focusIndex - 1); e.preventDefault(); }
     else if (e.keyCode === 40) { state.focusGroup = 'channel'; setFocus(channelFocusables(), 0); e.preventDefault(); }
     else if (e.keyCode === 38) { state.focusGroup = 'nav'; setFocus(navFocusables(), 0); e.preventDefault(); }
-    else if (e.keyCode === 13) { catEnter(cats[state.focusIndex].dataset.catId); }
+    else if (e.keyCode === 13) { catEnter(parseInt(cats[state.focusIndex].dataset.idx, 10)); }
     return;
   }
   // focusGroup === 'channel'
@@ -733,6 +798,16 @@ function boot() {
   $('addAccountBtn').addEventListener('click', function () { openAccountForm(null); });
   $('accCancelBtn').addEventListener('click', closeAccountForm);
   $('accSaveBtn').addEventListener('click', saveAccountForm);
+
+  // Search — debounced so it doesn't hammer every account's server on every keystroke.
+  [['liveSearch', 'live'], ['filmSearch', 'films'], ['seriesSearch', 'series']].forEach(function (pair) {
+    var timer = null;
+    $(pair[0]).addEventListener('input', function () {
+      var el = this;
+      clearTimeout(timer);
+      timer = setTimeout(function () { runSearch(pair[1], el.value.trim()); }, 350);
+    });
+  });
 
   // Clear (✕) and Paste (📋) buttons on every text field — typing a server URL by hand on a TV
   // remote or a phone keyboard is painful, and a stray keyboard autocomplete/autofill suggestion
