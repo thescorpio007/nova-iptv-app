@@ -40,7 +40,14 @@ html, body { width: 100%; height: 100%; background: #0b0b0c; color: #f2f2f2; ove
 .cat-pill.selected { background: #e24b4a33; border-color: #e24b4a; }
 .cat-pill.focused { border-color: #378ade; }
 
-#channelList { flex: 1; overflow: hidden; display: flex; flex-direction: column; gap: 1vh; }
+#channelList {
+  flex: 1; display: flex; flex-direction: column; gap: 1vh;
+  overflow-y: auto; -webkit-overflow-scrolling: touch; padding-right: 1vw;
+  scrollbar-width: thin; scrollbar-color: #e24b4a #1c1c1e;
+}
+#channelList::-webkit-scrollbar { width: 10px; }
+#channelList::-webkit-scrollbar-track { background: #1c1c1e; border-radius: 6px; }
+#channelList::-webkit-scrollbar-thumb { background: #e24b4a; border-radius: 6px; }
 .channel-row {
   display: flex; align-items: center; gap: 2vw; font-size: 2.4vh; padding: 1.2vh 1.6vh;
   border-radius: 8px; border: 2px solid transparent; background: #18181a;

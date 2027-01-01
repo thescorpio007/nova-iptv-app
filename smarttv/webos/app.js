@@ -182,7 +182,13 @@ var player = null;
 
 function getPlayer() {
   if (!player) {
-    player = videojs('video', { autoplay: true, controls: true, preload: 'auto', fluid: false });
+    player = videojs('video', {
+      autoplay: true, controls: true, preload: 'auto', fluid: false,
+      // Video.js hides the volume slider behind a hover-to-reveal panel by default, which never
+      // opens on a touchscreen (no hover) — inline:false switches it to a tap-to-open vertical
+      // slider instead, so volume is actually reachable on a phone or a TV touch remote.
+      controlBar: { volumePanel: { inline: false } },
+    });
     player.on('error', function () {
       var err = player.error();
       var msg = err && err.message ? err.message : 'the stream could not be played';
