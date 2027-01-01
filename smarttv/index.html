@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1280, height=720, user-scalable=no">
+<title>Nova IPTV</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+
+  <div id="loginScreen" class="screen active">
+    <div class="brand">Designed by A.H &middot; <b>Nova IPTV</b> for Smart TV</div>
+    <form id="loginForm" onsubmit="return false;">
+      <h1>Sign in</h1>
+      <div class="field">
+        <label for="fServer">Server URL</label>
+        <input id="fServer" type="text" data-nav="field" placeholder="http://server:port">
+      </div>
+      <div class="field">
+        <label for="fUser">Username</label>
+        <input id="fUser" type="text" data-nav="field" placeholder="username">
+      </div>
+      <div class="field">
+        <label for="fPass">Password</label>
+        <input id="fPass" type="password" data-nav="field" placeholder="password">
+      </div>
+      <div id="loginBtn" class="btn" data-nav="field">Sign in</div>
+      <div id="loginError"></div>
+    </form>
+  </div>
+
+  <div id="channelsScreen" class="screen">
+    <div class="brand">Designed by A.H &middot; <b>Nova IPTV</b></div>
+    <div class="top"><h2>Live TV</h2></div>
+    <div id="catRow"></div>
+    <div id="channelList"></div>
+    <div id="statusLine"></div>
+  </div>
+
+  <div id="playerScreen" class="screen">
+    <video id="video" autoplay></video>
+    <div id="playerOverlay">
+      <div id="playerTitle"></div>
+      <div id="playerHint">Back to return to the channel list</div>
+    </div>
+  </div>
+
+</div>
+<script src="app.js"></script>
+</body>
+</html>
