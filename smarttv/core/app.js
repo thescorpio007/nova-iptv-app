@@ -775,16 +775,87 @@ function vodFormatChain(primaryExt) {
   return chain;
 }
 function attemptVodFormat(urlFn, title, chain, idx) {
-  if (idx >= chain.length) { handlePlaybackFailure({ network: false, text: 'every known format failed' }); return; }
+  if (idx >= chain.length) { attemptWasmTranscode(urlFn(chain[0]), title); return; }
   var ext = chain[idx];
   playItem(urlFn(ext), title, ext, {
     onFail: function () { attemptVodFormat(urlFn, title, chain, idx + 1); },
   });
 }
 
+/* ---------- Experimental: in-browser transcoding (FFmpeg.wasm) ----------
+ * Last resort for Films/Series only, once every known container (mp4/mkv/m3u8/ts) has failed — not
+ * used for Live TV, since a true real-time live-transcode pipeline is a much bigger, separate job
+ * (continuous segment-by-segment decode/encode under a real-time deadline) than this one-shot,
+ * whole-file approach. This downloads the file and re-processes it with FFmpeg compiled to
+ * WebAssembly, running entirely inside the browser tab — no server involved. Tried cheapest-first:
+ * keep the video stream untouched and only convert the audio to AAC (fast — covers the most common
+ * real-world case, an already-compatible H.264 video stuck in an incompatible container/audio
+ * codec); only if that still fails, fall back to a full video re-encode (slow, whole file, a real
+ * CPU cost on a phone with no hardware acceleration — performance is not guaranteed). */
+var ffmpegInstance = null;
+var ffmpegLoading = null;
+
+function getFfmpeg() {
+  if (ffmpegInstance) return Promise.resolve(ffmpegInstance);
+  if (ffmpegLoading) return ffmpegLoading;
+  if (!window.FFmpeg || !window.FFmpeg.createFFmpeg) return Promise.reject(new Error('transcoder unavailable in this browser'));
+  var ffmpeg = window.FFmpeg.createFFmpeg({
+    log: false,
+    corePath: 'https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.11.0/dist/ffmpeg-core.js',
+  });
+  ffmpegLoading = ffmpeg.load().then(function () { ffmpegInstance = ffmpeg; return ffmpeg; });
+  return ffmpegLoading;
+}
+
+// Runs one ffmpeg command and confirms it actually produced output — ffmpeg.wasm's run() doesn't
+// always reject on failure, so a missing output file is treated as a failure too.
+function runFfmpegStep(ffmpeg, args, outName) {
+  return Promise.resolve().then(function () { return ffmpeg.run.apply(ffmpeg, args); })
+    .catch(function () { /* some failures throw here; either way, check for real output below */ })
+    .then(function () {
+      try { return ffmpeg.FS('readFile', outName); } catch (e) { throw new Error('no output produced'); }
+    });
+}
+
+function attemptWasmTranscode(url, title) {
+  showPlayerError('Every standard format failed for "' + title + '" — trying experimental in-browser transcoding\u2026 ' +
+    'first run downloads a ~25MB transcoder, and this can take a while with no guarantee it plays smoothly.');
+  var inName = 'in_' + Date.now();
+  var outName = 'out_' + Date.now() + '.mp4';
+  getFfmpeg()
+    .then(function (ffmpeg) {
+      return window.FFmpeg.fetchFile(url).then(function (data) {
+        ffmpeg.FS('writeFile', inName, data);
+        return runFfmpegStep(ffmpeg, ['-i', inName, '-c:v', 'copy', '-c:a', 'aac', '-movflags', '+faststart', outName], outName)
+          .catch(function () {
+            showPlayerError('Fast remux failed for "' + title + '" — trying a full re-encode (slower, CPU-heavy)\u2026');
+            return runFfmpegStep(ffmpeg, ['-i', inName, '-c:v', 'libx264', '-preset', 'ultrafast', '-c:a', 'aac', outName], outName);
+          });
+      });
+    })
+    .then(function (out) {
+      try { ffmpegInstance.FS('unlink', inName); } catch (e) {}
+      try { ffmpegInstance.FS('unlink', outName); } catch (e) {}
+      var blobUrl = URL.createObjectURL(new Blob([out.buffer], { type: 'video/mp4' }));
+      state.playback = { title: title, ext: 'mp4 (transcoded)', onFail: null, tried: ['mp4', 'mkv', 'm3u8', 'ts', 'in-browser transcode'], blobUrl: blobUrl };
+      showScreen('player');
+      $('playerTitle').textContent = title || 'Playing';
+      $('playerHint').textContent = 'Loading…';
+      destroyMpegts();
+      getPlayer().src({ src: blobUrl, type: 'video/mp4' });
+      getPlayer().play().catch(function () { /* autoplay can be blocked until a user gesture */ });
+    })
+    .catch(function (err) {
+      try { ffmpegInstance && ffmpegInstance.FS('unlink', inName); } catch (e) {}
+      try { ffmpegInstance && ffmpegInstance.FS('unlink', outName); } catch (e) {}
+      handlePlaybackFailure({ network: false, text: 'in-browser transcoding failed (' + (err && err.message ? err.message : 'unknown error') + ')' });
+    });
+}
+
 function stopPlayback() {
   destroyMpegts();
   if (player) { try { player.pause(); player.reset(); } catch (e) {} }
+  if (state.playback && state.playback.blobUrl) { try { URL.revokeObjectURL(state.playback.blobUrl); } catch (e) {} }
   state.playback = null;
 }
 
