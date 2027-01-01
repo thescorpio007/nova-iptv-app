@@ -12,7 +12,7 @@
 <!-- ?v=N cache-busts style.css/app.js — bump N on every deploy that touches either file, or a
      browser can keep serving an old cached copy alongside the new HTML (this caused the nav bar
      to show unstyled once already, from caching across several quick redeploys in one session). -->
-<link rel="stylesheet" href="style.css?v=3">
+<link rel="stylesheet" href="style.css?v=4">
 </head>
 <body>
 <div id="app">
@@ -23,15 +23,27 @@
       <h1>Sign in</h1>
       <div class="field">
         <label for="fServer">Server URL</label>
-        <input id="fServer" type="text" data-nav="field" placeholder="http://server:port">
+        <div class="field-input-row">
+          <input id="fServer" type="text" data-nav="field" placeholder="http://server:port">
+          <div class="field-btn" data-action="clear" data-target="fServer" title="Clear">&#10005;</div>
+          <div class="field-btn" data-action="paste" data-target="fServer" title="Paste">&#128203;</div>
+        </div>
       </div>
       <div class="field">
         <label for="fUser">Username</label>
-        <input id="fUser" type="text" data-nav="field" placeholder="username">
+        <div class="field-input-row">
+          <input id="fUser" type="text" data-nav="field" placeholder="username">
+          <div class="field-btn" data-action="clear" data-target="fUser" title="Clear">&#10005;</div>
+          <div class="field-btn" data-action="paste" data-target="fUser" title="Paste">&#128203;</div>
+        </div>
       </div>
       <div class="field">
         <label for="fPass">Password</label>
-        <input id="fPass" type="password" data-nav="field" placeholder="password">
+        <div class="field-input-row">
+          <input id="fPass" type="password" data-nav="field" placeholder="password">
+          <div class="field-btn" data-action="clear" data-target="fPass" title="Clear">&#10005;</div>
+          <div class="field-btn" data-action="paste" data-target="fPass" title="Paste">&#128203;</div>
+        </div>
       </div>
       <div id="loginBtn" class="btn" data-nav="field">Sign in</div>
       <div id="loginError"></div>
@@ -72,19 +84,35 @@
         <h3 id="accFormTitle">Add account</h3>
         <div class="field">
           <label for="accName">Name (just for your own reference)</label>
-          <input id="accName" type="text" placeholder="e.g. Main account">
+          <div class="field-input-row">
+            <input id="accName" type="text" placeholder="e.g. Main account">
+            <div class="field-btn" data-action="clear" data-target="accName" title="Clear">&#10005;</div>
+            <div class="field-btn" data-action="paste" data-target="accName" title="Paste">&#128203;</div>
+          </div>
         </div>
         <div class="field">
           <label for="accServer">Server URL</label>
-          <input id="accServer" type="text" placeholder="http://server:port">
+          <div class="field-input-row">
+            <input id="accServer" type="text" placeholder="http://server:port">
+            <div class="field-btn" data-action="clear" data-target="accServer" title="Clear">&#10005;</div>
+            <div class="field-btn" data-action="paste" data-target="accServer" title="Paste">&#128203;</div>
+          </div>
         </div>
         <div class="field">
           <label for="accUser">Username</label>
-          <input id="accUser" type="text" placeholder="username">
+          <div class="field-input-row">
+            <input id="accUser" type="text" placeholder="username">
+            <div class="field-btn" data-action="clear" data-target="accUser" title="Clear">&#10005;</div>
+            <div class="field-btn" data-action="paste" data-target="accUser" title="Paste">&#128203;</div>
+          </div>
         </div>
         <div class="field">
           <label for="accPass">Password</label>
-          <input id="accPass" type="password" placeholder="password">
+          <div class="field-input-row">
+            <input id="accPass" type="password" placeholder="password">
+            <div class="field-btn" data-action="clear" data-target="accPass" title="Clear">&#10005;</div>
+            <div class="field-btn" data-action="paste" data-target="accPass" title="Paste">&#128203;</div>
+          </div>
         </div>
         <div id="accFormError"></div>
         <div class="form-actions">
@@ -110,6 +138,6 @@
 
 </div>
 <script src="https://cdn.jsdelivr.net/npm/video.js@8/dist/video.min.js"></script>
-<script src="app.js?v=3"></script>
+<script src="app.js?v=4"></script>
 </body>
 </html>

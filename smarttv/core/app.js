@@ -261,6 +261,8 @@ function useAccount(id) {
 }
 
 function deleteAccount(id) {
+  var a = getAccountById(id);
+  if (!a || !confirm('Remove "' + a.name + '" (' + a.server + ')? This can\u2019t be undone.')) return;
   state.accountsStore.accounts = state.accountsStore.accounts.filter(function (a) { return a.id !== id; });
   if (state.accountsStore.activeId === id) {
     var next = state.accountsStore.accounts[0];
@@ -731,6 +733,32 @@ function boot() {
   $('addAccountBtn').addEventListener('click', function () { openAccountForm(null); });
   $('accCancelBtn').addEventListener('click', closeAccountForm);
   $('accSaveBtn').addEventListener('click', saveAccountForm);
+
+  // Clear (✕) and Paste (📋) buttons on every text field — typing a server URL by hand on a TV
+  // remote or a phone keyboard is painful, and a stray keyboard autocomplete/autofill suggestion
+  // can leave text a plain backspace won't fully remove, so Clear always force-empties the field.
+  document.querySelectorAll('.field-btn').forEach(function (btn) {
+    var target = $(btn.dataset.target);
+    if (!target) return;
+    btn.addEventListener('click', function () {
+      if (btn.dataset.action === 'clear') {
+        target.value = '';
+        target.focus();
+      } else if (btn.dataset.action === 'paste') {
+        if (!navigator.clipboard || !navigator.clipboard.readText) {
+          target.focus();
+          alert('This browser won\u2019t allow pasting via a button — long-press the field and use Paste instead.');
+          return;
+        }
+        navigator.clipboard.readText().then(function (text) {
+          target.value = text;
+        }).catch(function () {
+          target.focus();
+          alert('Couldn\u2019t read the clipboard — your browser may need permission, or there\u2019s nothing copied. Try long-pressing the field and choosing Paste instead.');
+        });
+      }
+    });
+  });
 
   // Auto sign-in with the saved (active) account, so you land straight on the channel list instead
   // of retyping it every time — the sign-in screen is still there if it fails or nothing's saved yet.
