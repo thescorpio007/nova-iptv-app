@@ -12,7 +12,7 @@
 <!-- ?v=N cache-busts style.css/app.js — bump N on every deploy that touches either file, or a
      browser can keep serving an old cached copy alongside the new HTML (this caused the nav bar
      to show unstyled once already, from caching across several quick redeploys in one session). -->
-<link rel="stylesheet" href="style.css?v=5">
+<link rel="stylesheet" href="style.css?v=7">
 </head>
 <body>
 <div id="app">
@@ -61,21 +61,21 @@
 
     <div id="tabLive" class="tab-view active">
       <input id="liveSearch" class="search-input" placeholder="Search live channels across all accounts…">
-      <div id="catRow" class="cat-row"></div>
+      <div id="catRow" class="cat-groups"></div>
       <div id="channelList" class="item-list"></div>
       <div id="statusLine" class="status-line"></div>
     </div>
 
     <div id="tabFilms" class="tab-view">
       <input id="filmSearch" class="search-input" placeholder="Search films across all accounts…">
-      <div id="filmCatRow" class="cat-row"></div>
+      <div id="filmCatRow" class="cat-groups"></div>
       <div id="filmList" class="item-list"></div>
       <div id="filmStatusLine" class="status-line"></div>
     </div>
 
     <div id="tabSeries" class="tab-view">
       <input id="seriesSearch" class="search-input" placeholder="Search series across all accounts…">
-      <div id="seriesCatRow" class="cat-row"></div>
+      <div id="seriesCatRow" class="cat-groups"></div>
       <div id="seriesList" class="item-list"></div>
       <div id="seriesStatusLine" class="status-line"></div>
     </div>
@@ -147,6 +147,6 @@
 <!-- Raw MPEG-TS (.ts) support — a browser can't play a raw continuous .ts stream natively; this is
      the fallback format tried when a channel's .m3u8 (HLS) playback fails. -->
 <script src="https://cdn.jsdelivr.net/npm/mpegts.js@1/dist/mpegts.min.js"></script>
-<script src="app.js?v=6"></script>
+<script src="app.js?v=7"></script>
 </body>
 </html>

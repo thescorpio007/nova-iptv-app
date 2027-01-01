@@ -332,21 +332,57 @@ function loadCategories() {
   });
 }
 
-function renderCategories() {
-  var row = $('catRow');
-  row.innerHTML = '';
-  var multi = allAccounts().length > 1;
-  state.categories.forEach(function (c, idx) {
-    var pill = document.createElement('div');
-    pill.className = 'cat-pill' + (c === state.selectedCat ? ' selected' : '');
-    pill.textContent = multi ? (c.__account.name + ' \u00b7 ' + c.category_name) : c.category_name;
-    pill.dataset.idx = idx;
-    pill.addEventListener('click', function () {
-      state.focusGroup = 'cat';
-      setFocus(catFocusables(), idx);
-      selectCategory(c);
+// Shared by Live TV/Films/Series category rows: groups a flat, account-tagged category array into
+// one visual section per account (so it's obvious which server each category belongs to, instead of
+// one long row of "AccountName · CategoryName" pills — that concatenation is also what caused the
+// garbled/overlapping text some users reported, since mixing a bidi script like Arabic into one run
+// of Latin text can make a browser visually reorder the two; separate elements avoid that entirely).
+// dataset.idx is kept relative to the ORIGINAL flat array (categories[idx]) so catEnter()/arrow-key
+// navigation still index correctly regardless of how pills are grouped on screen.
+function groupByAccount(categories) {
+  var order = [];
+  var byId = {};
+  categories.forEach(function (c, idx) {
+    var aid = c.__account.id;
+    if (!byId[aid]) { byId[aid] = { account: c.__account, entries: [] }; order.push(aid); }
+    byId[aid].entries.push({ cat: c, idx: idx });
+  });
+  return order.map(function (aid) { return byId[aid]; });
+}
+
+function renderCategoryGroups(container, categories, selected, onSelect) {
+  container.innerHTML = '';
+  var groups = groupByAccount(categories);
+  var multi = groups.length > 1;
+  groups.forEach(function (g) {
+    var groupEl = document.createElement('div');
+    groupEl.className = 'cat-group';
+    if (multi) {
+      var label = document.createElement('div');
+      label.className = 'cat-group-label';
+      label.textContent = g.account.name;
+      groupEl.appendChild(label);
+    }
+    var pillsEl = document.createElement('div');
+    pillsEl.className = 'cat-group-pills';
+    g.entries.forEach(function (entry) {
+      var pill = document.createElement('div');
+      pill.className = 'cat-pill' + (entry.cat === selected ? ' selected' : '');
+      pill.textContent = entry.cat.category_name;
+      pill.dataset.idx = entry.idx;
+      pill.addEventListener('click', function () { onSelect(entry.idx); });
+      pillsEl.appendChild(pill);
     });
-    row.appendChild(pill);
+    groupEl.appendChild(pillsEl);
+    container.appendChild(groupEl);
+  });
+}
+
+function renderCategories() {
+  renderCategoryGroups($('catRow'), state.categories, state.selectedCat, function (idx) {
+    state.focusGroup = 'cat';
+    setFocus(catFocusables(), idx);
+    selectCategory(state.categories[idx]);
   });
 }
 
@@ -387,20 +423,10 @@ function loadFilmCategories() {
 }
 
 function renderFilmCategories() {
-  var row = $('filmCatRow');
-  row.innerHTML = '';
-  var multi = allAccounts().length > 1;
-  state.filmCategories.forEach(function (c, idx) {
-    var pill = document.createElement('div');
-    pill.className = 'cat-pill' + (c === state.selectedFilmCat ? ' selected' : '');
-    pill.textContent = multi ? (c.__account.name + ' \u00b7 ' + c.category_name) : c.category_name;
-    pill.dataset.idx = idx;
-    pill.addEventListener('click', function () {
-      state.focusGroup = 'cat';
-      setFocus(catFocusables(), idx);
-      selectFilmCategory(c);
-    });
-    row.appendChild(pill);
+  renderCategoryGroups($('filmCatRow'), state.filmCategories, state.selectedFilmCat, function (idx) {
+    state.focusGroup = 'cat';
+    setFocus(catFocusables(), idx);
+    selectFilmCategory(state.filmCategories[idx]);
   });
 }
 
@@ -443,20 +469,10 @@ function loadSeriesCategories() {
 }
 
 function renderSeriesCategories() {
-  var row = $('seriesCatRow');
-  row.innerHTML = '';
-  var multi = allAccounts().length > 1;
-  state.seriesCategories.forEach(function (c, idx) {
-    var pill = document.createElement('div');
-    pill.className = 'cat-pill' + (c === state.selectedSeriesCat ? ' selected' : '');
-    pill.textContent = multi ? (c.__account.name + ' \u00b7 ' + c.category_name) : c.category_name;
-    pill.dataset.idx = idx;
-    pill.addEventListener('click', function () {
-      state.focusGroup = 'cat';
-      setFocus(catFocusables(), idx);
-      selectSeriesCategory(c);
-    });
-    row.appendChild(pill);
+  renderCategoryGroups($('seriesCatRow'), state.seriesCategories, state.selectedSeriesCat, function (idx) {
+    state.focusGroup = 'cat';
+    setFocus(catFocusables(), idx);
+    selectSeriesCategory(state.seriesCategories[idx]);
   });
 }
 

@@ -64,16 +64,33 @@ html, body { width: 100%; height: 100%; background: #0b0b0c; color: #f2f2f2; ove
 .placeholder-tab::-webkit-scrollbar-thumb { background: #e24b4a; border-radius: 6px; }
 .placeholder { padding: 4vh 2vw; color: #9a9a9a; font-size: 2.2vh; text-align: center; }
 
-/* Content lists — shared by Live TV, Films and Series (each has its own IDs for JS, same classes) */
-.cat-row {
-  display: flex; gap: 1.4vw; margin-bottom: 2vh; flex-shrink: 0;
-  overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none;
+/* Content lists — shared by Live TV, Films and Series (each has its own IDs for JS, same classes).
+ * Categories are grouped by account (one .cat-group per saved server) so it's visually obvious which
+ * server a category belongs to, rather than one long mixed-account row. When there's only one saved
+ * account no group label is shown — see renderCategoryGroups() in app.js. */
+.cat-groups {
+  display: flex; flex-direction: column; gap: 1vh; margin-bottom: 2vh; flex-shrink: 0;
+  max-height: 18vh; overflow-y: auto; -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin; scrollbar-color: #e24b4a #1c1c1e;
 }
-.cat-row::-webkit-scrollbar { display: none; }
+.cat-groups::-webkit-scrollbar { width: 8px; }
+.cat-groups::-webkit-scrollbar-thumb { background: #e24b4a; border-radius: 6px; }
+.cat-group { display: flex; align-items: center; gap: 1vw; }
+.cat-group-label {
+  flex-shrink: 0; max-width: 26vw; font-size: 1.6vh; color: #9a9a9e;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  /* Account names can contain Arabic/mixed-script text; plaintext isolation stops it from visually
+     reordering or "overlapping" neighbouring Latin text (the bidi-garbling bug reported on Films). */
+  unicode-bidi: plaintext;
+}
+.cat-group-pills {
+  display: flex; gap: 1.4vw; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none;
+}
+.cat-group-pills::-webkit-scrollbar { display: none; }
 .cat-pill { flex-shrink: 0; }
 .cat-pill {
   font-size: 2vh; padding: 0.8vh 1.8vh; border-radius: 999px; border: 2px solid #3a3a3c;
-  background: #1c1c1e; white-space: nowrap;
+  background: #1c1c1e; white-space: nowrap; unicode-bidi: plaintext;
 }
 .cat-pill.selected { background: #e24b4a33; border-color: #e24b4a; }
 .cat-pill.focused { border-color: #378ade; }
@@ -90,6 +107,7 @@ html, body { width: 100%; height: 100%; background: #0b0b0c; color: #f2f2f2; ove
 .channel-row {
   display: flex; align-items: center; gap: 2vw; font-size: 2.4vh; padding: 1.2vh 1.6vh;
   border-radius: 8px; border: 2px solid transparent; background: #18181a; cursor: pointer;
+  unicode-bidi: plaintext; /* isolates each name's own script direction (Arabic titles etc.) */
 }
 .channel-row.focused { border-color: #378ade; background: #20324a; }
 .channel-row.back-row { color: #e24b4a; font-weight: 500; }
