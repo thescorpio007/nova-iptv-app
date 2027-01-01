@@ -10,7 +10,8 @@ var state = {
   categories: [],         // [{category_id, category_name}]
   selectedCat: null,
   channels: [],           // channels in the selected category
-  focusGroup: 'field',    // 'field' | 'cat' | 'channel'
+  activeTab: 'live',      // 'live' | 'films' | 'series' | 'settings'
+  focusGroup: 'field',    // 'field' | 'nav' | 'cat' | 'channel'
   focusIndex: 0,
 };
 
@@ -36,6 +37,9 @@ function setFocus(list, index) {
 
 function loginFocusables() {
   return [$('fServer'), $('fUser'), $('fPass'), $('loginBtn')];
+}
+function navFocusables() {
+  return Array.prototype.slice.call(document.querySelectorAll('.nav-tab'));
 }
 function catFocusables() {
   return Array.prototype.slice.call(document.querySelectorAll('.cat-pill'));
@@ -105,6 +109,24 @@ function tryLogin() {
     return;
   }
   signIn({ server: server, user: user, pass: pass });
+}
+
+/* ---------- Top navigation (Live TV / Films / Series / Settings) ---------- */
+function selectTab(name) {
+  state.activeTab = name;
+  document.querySelectorAll('.nav-tab').forEach(function (t) {
+    t.classList.toggle('active', t.dataset.tab === name);
+  });
+  document.querySelectorAll('.tab-view').forEach(function (v) {
+    v.classList.toggle('active', v.id === 'tab' + name.charAt(0).toUpperCase() + name.slice(1));
+  });
+  if (name === 'live') {
+    state.focusGroup = 'cat';
+    setFocus(catFocusables(), 0);
+  } else {
+    state.focusGroup = 'nav';
+    setFocus(navFocusables(), navFocusables().map(function (t) { return t.dataset.tab; }).indexOf(name));
+  }
 }
 
 /* ---------- Channel list ---------- */
@@ -246,11 +268,21 @@ function onLoginKey(e) {
 }
 
 function onChannelsKey(e) {
+  if (state.focusGroup === 'nav') {
+    var tabs = navFocusables();
+    if (e.keyCode === 39) { setFocus(tabs, state.focusIndex + 1); e.preventDefault(); }
+    else if (e.keyCode === 37) { setFocus(tabs, state.focusIndex - 1); e.preventDefault(); }
+    else if (e.keyCode === 40 && state.activeTab === 'live') {
+      state.focusGroup = 'cat'; setFocus(catFocusables(), 0); e.preventDefault();
+    } else if (e.keyCode === 13) { selectTab(tabs[state.focusIndex].dataset.tab); }
+    return;
+  }
   if (state.focusGroup === 'cat') {
     var cats = catFocusables();
     if (e.keyCode === 39) { setFocus(cats, state.focusIndex + 1); e.preventDefault(); }
     else if (e.keyCode === 37) { setFocus(cats, state.focusIndex - 1); e.preventDefault(); }
     else if (e.keyCode === 40) { state.focusGroup = 'channel'; setFocus(channelFocusables(), 0); e.preventDefault(); }
+    else if (e.keyCode === 38) { state.focusGroup = 'nav'; setFocus(navFocusables(), 0); e.preventDefault(); }
     else if (e.keyCode === 13) { selectCategory(cats[state.focusIndex].dataset.catId); }
     return;
   }
@@ -298,6 +330,9 @@ function boot() {
   }
   setFocus(loginFocusables(), 0);
   $('loginBtn').addEventListener('click', tryLogin);
+  navFocusables().forEach(function (tab) {
+    tab.addEventListener('click', function () { selectTab(tab.dataset.tab); });
+  });
   // Touch devices (a phone used to test this, or a TV browser with a touchscreen remote) have no
   // hardware Back key, so give them an on-screen way to leave the player too.
   $('playerBackBtn').addEventListener('click', function () { stopPlayback(); showScreen('channels'); });
