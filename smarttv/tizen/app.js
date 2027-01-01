@@ -116,6 +116,11 @@ function renderCategories() {
     pill.className = 'cat-pill' + (c.category_id === state.selectedCat ? ' selected' : '');
     pill.textContent = c.category_name;
     pill.dataset.catId = c.category_id;
+    pill.addEventListener('click', function () {
+      state.focusGroup = 'cat';
+      setFocus(catFocusables(), state.categories.indexOf(c));
+      selectCategory(c.category_id);
+    });
     row.appendChild(pill);
   });
 }
@@ -144,6 +149,11 @@ function renderChannels() {
     row.className = 'channel-row';
     row.dataset.streamId = ch.stream_id;
     row.innerHTML = '<span class="channel-num">' + (i + 1) + '</span><span>' + (ch.name || 'Channel') + '</span>';
+    row.addEventListener('click', function () {
+      state.focusGroup = 'channel';
+      setFocus(channelFocusables(), i);
+      playChannel(ch);
+    });
     list.appendChild(row);
   });
 }
@@ -236,6 +246,12 @@ function boot() {
   }
   setFocus(loginFocusables(), 0);
   $('loginBtn').addEventListener('click', tryLogin);
+  // Touch devices (a phone used to test this, or a TV browser with a touchscreen remote) have no
+  // hardware Back key, so give them an on-screen way to leave the player too.
+  $('playerBackBtn').addEventListener('click', function () { stopPlayback(); showScreen('channels'); });
+  [$('fServer'), $('fUser'), $('fPass')].forEach(function (el, i) {
+    el.addEventListener('click', function () { setFocus(loginFocusables(), i); });
+  });
 }
 
 document.addEventListener('DOMContentLoaded', boot);
