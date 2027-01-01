@@ -4,6 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=1280, height=720, user-scalable=no">
 <title>Nova IPTV</title>
+<!-- Video.js: an independent, full-featured player (seek bar, volume, fullscreen, quality menu) built
+     on top of its own HLS handling (videojs-http-streaming), loaded from a CDN — it only needs to
+     work in the viewer's own browser, which has normal internet access even when this project's
+     build tooling doesn't. -->
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/video.js@8/dist/video-js.min.css">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -39,19 +44,16 @@
   </div>
 
   <div id="playerScreen" class="screen">
-    <video id="video" autoplay></video>
-    <div id="playerOverlay">
+    <video id="video" class="video-js vjs-big-play-centered vjs-fill" playsinline></video>
+    <div id="playerTopBar">
+      <div id="playerBackBtn" class="btn">&larr; Back to channels</div>
       <div id="playerTitle"></div>
-      <div id="playerHint">Back to return to the channel list</div>
-      <div id="playerBackBtn" class="btn" style="align-self: flex-start; margin-top: 1vh;">&larr; Back to channels</div>
     </div>
+    <div id="playerHint"></div>
   </div>
 
 </div>
-<!-- Chromium-based browsers have no native HLS support; hls.js is the fallback (see app.js). Loaded
-     from a CDN since it only needs to work in the viewer's own browser, which has normal internet
-     access even when this project's build tooling doesn't. -->
-<script src="https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/video.js@8/dist/video.min.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
