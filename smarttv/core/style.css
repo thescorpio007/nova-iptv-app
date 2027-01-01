@@ -27,7 +27,12 @@ html, body { width: 100%; height: 100%; background: #0b0b0c; color: #f2f2f2; ove
 /* Channel list screen */
 #channelsScreen .top { display: flex; align-items: center; gap: 3vw; margin-bottom: 2vh; }
 #channelsScreen .top h2 { font-size: 2.8vh; font-weight: 500; }
-#catRow { display: flex; gap: 1.4vw; overflow: hidden; margin-bottom: 2vh; flex-shrink: 0; }
+#catRow {
+  display: flex; gap: 1.4vw; margin-bottom: 2vh; flex-shrink: 0;
+  overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none;
+}
+#catRow::-webkit-scrollbar { display: none; }
+.cat-pill { flex-shrink: 0; }
 .cat-pill {
   font-size: 2vh; padding: 0.8vh 1.8vh; border-radius: 999px; border: 2px solid #3a3a3c;
   background: #1c1c1e; white-space: nowrap;

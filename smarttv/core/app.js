@@ -70,7 +70,31 @@ function xtreamFetch(url) {
   });
 }
 
-/* ---------- Login ---------- */
+/* ---------- Login ----------
+ * signIn() is shared by the manual "Sign in" button and by the automatic sign-in boot() tries
+ * first with a saved account, so you don't have to retype your account every time you open this. */
+function signIn(account, opts) {
+  opts = opts || {};
+  if (!opts.silent) $('loginError').textContent = 'Signing in…';
+  return xtreamFetch(apiUrl(account, null, null)).then(function (info) {
+    var ok = info && info.user_info && (info.user_info.auth === 1 || info.user_info.status === 'Active');
+    if (!ok) {
+      if (!opts.silent) $('loginError').textContent = 'Sign-in refused — check server/username/password.';
+      return false;
+    }
+    state.account = account;
+    try { localStorage.setItem(STORE_KEY, JSON.stringify(account)); } catch (e) { /* storage may be unavailable on some TV browsers */ }
+    loadCategories();
+    return true;
+  }).catch(function (err) {
+    if (!opts.silent) {
+      $('loginError').textContent = 'Could not reach the server (' + err.message + '). ' +
+        'If this keeps happening, the server may be blocking browser requests (CORS) — see the project notes.';
+    }
+    return false;
+  });
+}
+
 function tryLogin() {
   var server = $('fServer').value.trim();
   var user = $('fUser').value.trim();
@@ -80,18 +104,7 @@ function tryLogin() {
     $('loginError').textContent = 'Enter server, username and password.';
     return;
   }
-  var account = { server: server, user: user, pass: pass };
-  $('loginError').textContent = 'Signing in…';
-  xtreamFetch(apiUrl(account, null, null)).then(function (info) {
-    var ok = info && info.user_info && (info.user_info.auth === 1 || info.user_info.status === 'Active');
-    if (!ok) { $('loginError').textContent = 'Sign-in refused — check server/username/password.'; return; }
-    state.account = account;
-    try { localStorage.setItem(STORE_KEY, JSON.stringify(account)); } catch (e) { /* storage may be unavailable on some TV browsers */ }
-    loadCategories();
-  }).catch(function (err) {
-    $('loginError').textContent = 'Could not reach the server (' + err.message + '). ' +
-      'If this keeps happening, the server may be blocking browser requests (CORS) — see the project notes.';
-  });
+  signIn({ server: server, user: user, pass: pass });
 }
 
 /* ---------- Channel list ---------- */
@@ -158,18 +171,38 @@ function renderChannels() {
   });
 }
 
-/* ---------- Playback ---------- */
+/* ---------- Playback ----------
+ * Most smart TV browsers (Tizen, webOS) and Safari/WebKit play an .m3u8 URL natively in a plain
+ * <video> tag. Chromium-based browsers (Chrome, and most Android browsers including the one you
+ * likely tested with) do NOT support HLS natively at all — they need hls.js, which demuxes the
+ * HLS segments in JavaScript and feeds them in through the Media Source Extensions API. hls.js is
+ * loaded from a CDN in index.html; this just picks whichever path the current browser supports. */
+var hlsInstance = null;
+
 function playChannel(ch) {
   showScreen('player');
   $('playerTitle').textContent = ch.name || 'Channel';
   var video = $('video');
   var url = streamUrl(state.account, ch.stream_id);
-  video.src = url;
-  video.play().catch(function () { /* autoplay can be blocked until a user gesture; the Enter press that got us here counts as one on most TV browsers */ });
+
+  if (video.canPlayType('application/vnd.apple.mpegurl')) {
+    // Native HLS support (Tizen, webOS, Safari/WebKit TV browsers).
+    video.src = url;
+  } else if (window.Hls && Hls.isSupported()) {
+    // Chromium-based browsers (Chrome, most Android browsers) — hls.js fallback.
+    hlsInstance = new Hls();
+    hlsInstance.loadSource(url);
+    hlsInstance.attachMedia(video);
+  } else {
+    $('playerHint').textContent = 'This browser cannot play HLS video at all — try a different browser.';
+    return;
+  }
+  video.play().catch(function () { /* autoplay can be blocked until a user gesture; the tap/Enter that got us here counts as one on most browsers */ });
 }
 
 function stopPlayback() {
   var video = $('video');
+  if (hlsInstance) { try { hlsInstance.destroy(); } catch (e) {} hlsInstance = null; }
   try { video.pause(); video.removeAttribute('src'); video.load(); } catch (e) {}
 }
 
@@ -239,6 +272,15 @@ function onBack() {
 function boot() {
   document.addEventListener('keydown', onKeyDown);
 
+  // Leaving the page by accident (a stray back-gesture, an accidental tap outside the app) now
+  // asks for confirmation first — most browsers show their own generic "Leave site?" Yes/No
+  // wording rather than this message, but the confirmation itself is what matters.
+  window.addEventListener('beforeunload', function (e) {
+    e.preventDefault();
+    e.returnValue = 'Leave Nova IPTV?';
+    return e.returnValue;
+  });
+
   var saved = null;
   try { saved = JSON.parse(localStorage.getItem(STORE_KEY) || 'null'); } catch (e) {}
   if (saved && saved.server) {
@@ -252,6 +294,16 @@ function boot() {
   [$('fServer'), $('fUser'), $('fPass')].forEach(function (el, i) {
     el.addEventListener('click', function () { setFocus(loginFocusables(), i); });
   });
+
+  // Auto sign-in with the saved account, so you land straight on the channel list instead of
+  // retyping your account every time — the sign-in screen (with a "Sign out" way back to it,
+  // coming with the top navigation bar) is still there if it fails or there's no saved account.
+  if (saved && saved.server) {
+    $('loginError').textContent = 'Signing in…';
+    signIn(saved, { silent: true }).then(function (ok) {
+      if (!ok) $('loginError').textContent = '';
+    });
+  }
 }
 
 document.addEventListener('DOMContentLoaded', boot);
