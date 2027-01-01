@@ -23,6 +23,8 @@ var state = {
   // Full, uncategorized per-account catalogs, fetched once and cached — the search index.
   fullLiveCache: {}, fullFilmCache: {}, fullSeriesCache: {},
 
+  playback: null, // { title, ext, onFail, tried } for whatever's currently loading/loaded in the player
+
   activeTab: 'live',      // 'live' | 'films' | 'series' | 'settings'
   focusGroup: 'field',    // 'field' | 'nav' | 'cat' | 'channel'
   focusIndex: 0,
@@ -77,10 +79,10 @@ function apiUrl(account, action, extra) {
   return u;
 }
 
-function streamUrl(account, streamId) {
+function streamUrl(account, streamId, ext) {
   var base = account.server.replace(/\/+$/, '');
   return base + '/live/' + encodeURIComponent(account.user) + '/' + encodeURIComponent(account.pass) +
-    '/' + streamId + '.m3u8';
+    '/' + streamId + '.' + (ext || 'm3u8');
 }
 
 function movieUrl(account, streamId, ext) {
@@ -424,6 +426,7 @@ function renderFilmList() {
 }
 
 function playVod(f) {
+  state.playback = null; // fresh item — don't carry over another item's tried-formats list
   var ext = f.container_extension || 'mp4';
   playItem(movieUrl(f.__account, f.stream_id, ext), f.name || 'Film', ext);
 }
@@ -545,6 +548,7 @@ function seriesRowEnter(idx) {
 }
 
 function playEpisode(ep) {
+  state.playback = null; // fresh item — don't carry over another item's tried-formats list
   playItem(episodeUrl(ep.__account, ep.id, ep.ext), ep.label, ep.ext);
 }
 
@@ -618,8 +622,20 @@ function restoreNormalView(tab) {
  * decodes HLS through Media Source Extensions rather than trusting a browser's own HLS claim — that
  * trust is what caused the earlier silent black screen ("source isn't supported"), since some Android
  * browsers report HLS support they don't actually have. One player instance is created once and
- * reused for every channel (re-creating it per channel is unnecessary and leaks DOM listeners). */
+ * reused for every channel (re-creating it per channel is unnecessary and leaks DOM listeners).
+ *
+ * Known streaming formats handled:
+ *  - HLS (.m3u8)           -> Video.js's own VHS tech (MSE-based, works regardless of native claims)
+ *  - DASH (.mpd)           -> videojs-contrib-dash, if an account ever serves it (Xtream rarely does)
+ *  - Progressive MP4/MKV   -> Video.js's default native <video> playback
+ *  - Raw MPEG-TS (.ts)     -> mpegts.js, attached directly to Video.js's underlying <video> element,
+ *                             since browsers cannot play a raw continuous .ts byte stream natively —
+ *                             it needs its own MSE demuxer, separate from the HLS (segmented) tech.
+ * None of these change what a browser's decoder can actually decode (H.264/AAC etc.) — a channel that
+ * fails in every format below is using a codec no browser-based player can ever play; see
+ * classifyPlaybackError(). */
 var player = null;
+var mpegtsPlayer = null; // active only while playing a raw .ts source; null otherwise
 
 function getPlayer() {
   if (!player) {
@@ -632,37 +648,108 @@ function getPlayer() {
     });
     player.on('error', function () {
       var err = player.error();
-      var msg = err && err.message ? err.message : 'the stream could not be played';
-      showPlayerError('Could not play this channel (' + msg + '). The server may not support this format, or is blocking this connection.');
+      handlePlaybackFailure(classifyPlaybackError(err && err.code, err && err.message));
     });
     player.on('playing', function () { $('playerHint').textContent = ''; });
   }
   return player;
 }
 
+function destroyMpegts() {
+  if (mpegtsPlayer) {
+    try { mpegtsPlayer.unload(); mpegtsPlayer.detachMediaElement(); mpegtsPlayer.destroy(); } catch (e) { /* best-effort cleanup */ }
+    mpegtsPlayer = null;
+  }
+}
+
 function showPlayerError(msg) {
   $('playerHint').textContent = msg;
 }
 
-// Shared by Live TV (always HLS/.m3u8), Films and Series (usually .mp4/.mkv, occasionally .m3u8) —
-// the mime type is guessed from the file extension Xtream reports, since Video.js needs that to
-// pick the right internal tech (VHS for HLS, a plain progressive request for everything else).
+// Turns a raw MediaError code / hls-style message into a plain-language reason, so the person can
+// tell a genuinely broken channel (provider-side codec issue) from a network/server problem.
+function classifyPlaybackError(code, rawMsg) {
+  if (code === 2) return { network: true, text: 'could not reach or load the stream (network or server issue)' };
+  if (code === 3) return { network: false, text: "this device's browser can't decode this stream's video or audio codec" };
+  if (code === 4) return { network: false, text: "the server's format for this channel isn't supported by this browser" };
+  return { network: false, text: rawMsg || 'the stream could not be played' };
+}
+
+// Called whenever the current playback attempt fails. If the caller supplied a fallback (another
+// format worth trying for this same item), run it instead of showing an error straight away.
+function handlePlaybackFailure(reason) {
+  var cb = state.playback && state.playback.onFail;
+  state.playback.onFail = null; // a fallback attempt gets exactly one more try, not an infinite loop
+  if (cb) { cb(reason); return; }
+  var triedList = (state.playback && state.playback.tried) || [];
+  var triedNote = triedList.length > 1 ? ' Tried: ' + triedList.join(', ') + '.' : '';
+  showPlayerError('Could not play "' + (state.playback ? state.playback.title : 'this') + '" — ' + reason.text + '.' + triedNote +
+    (reason.network ? '' : ' This is almost always the provider\u2019s stream, not the app — no browser-based player can decode a codec the browser itself lacks.'));
+}
+
+// Shared by Live TV (HLS/.m3u8 or raw .ts), Films and Series (usually .mp4/.mkv, occasionally .m3u8
+// or .mpd) — the mime type is guessed from the file extension Xtream reports, since Video.js needs
+// that to pick the right internal tech (VHS for HLS, contrib-dash for DASH, native for everything
+// else). Raw .ts is handled separately in playItem() since it needs mpegts.js, not a Video.js src.
 function guessMimeType(ext) {
   if (ext === 'm3u8') return 'application/x-mpegURL';
+  if (ext === 'mpd') return 'application/dash+xml';
   if (ext === 'mkv') return 'video/x-matroska';
   return 'video/mp4';
 }
 
-function playItem(url, title, ext) {
+// opts.onFail (optional): called instead of showing an error if this attempt fails, so a caller can
+// retry the same item in a different format (see attemptLiveFormats below).
+function playItem(url, title, ext, opts) {
+  opts = opts || {};
   showScreen('player');
   $('playerTitle').textContent = title || 'Playing';
   $('playerHint').textContent = 'Loading…';
+  var tried = ((state.playback && state.playback.tried) || []).concat([ext]);
+  state.playback = { title: title, ext: ext, onFail: opts.onFail, tried: tried };
+
+  if (ext === 'ts') {
+    destroyMpegts();
+    if (!window.mpegts || !mpegts.isSupported()) {
+      handlePlaybackFailure({ network: false, text: 'this browser cannot play raw MPEG-TS streams' });
+      return;
+    }
+    var videoEl = getPlayer().tech({ IWillNotUseThisInPlugins: true }).el();
+    mpegtsPlayer = mpegts.createPlayer({ type: 'mpegts', isLive: true, url: url });
+    mpegtsPlayer.attachMediaElement(videoEl);
+    mpegtsPlayer.on(mpegts.Events.ERROR, function (type, details) {
+      handlePlaybackFailure({ network: /network/i.test(type), text: 'raw MPEG-TS playback failed (' + type + (details ? ': ' + details : '') + ')' });
+    });
+    mpegtsPlayer.load();
+    mpegtsPlayer.play();
+    return;
+  }
+
+  destroyMpegts(); // leaving a .ts attempt — release mpegts.js's hold on the <video> element first
   getPlayer().src({ src: url, type: guessMimeType(ext) });
   getPlayer().play().catch(function () { /* autoplay can be blocked until a user gesture; the tap/Enter that got us here counts as one on most browsers */ });
 }
 
+// Live channels get a fallback chain: try HLS first (what almost every panel serves correctly), then
+// fall back to the raw MPEG-TS endpoint the same stream_id usually also has — some panels' HLS
+// repackaging is broken for a specific channel while the raw feed still works (and vice versa).
+var LIVE_FORMAT_CHAIN = ['m3u8', 'ts'];
+function playChannel(ch) {
+  state.playback = null; // fresh item — don't carry over a previous (different) channel's tried-formats list
+  attemptLiveFormat(ch, 0);
+}
+function attemptLiveFormat(ch, formatIdx) {
+  if (formatIdx >= LIVE_FORMAT_CHAIN.length) { handlePlaybackFailure({ network: false, text: 'every known format failed' }); return; }
+  var ext = LIVE_FORMAT_CHAIN[formatIdx];
+  playItem(streamUrl(ch.__account, ch.stream_id, ext), ch.name || 'Channel', ext, {
+    onFail: function () { attemptLiveFormat(ch, formatIdx + 1); },
+  });
+}
+
 function stopPlayback() {
+  destroyMpegts();
   if (player) { try { player.pause(); player.reset(); } catch (e) {} }
+  state.playback = null;
 }
 
 /* ---------- Key handling (normalised across Tizen / webOS / VIDAA / generic) ---------- */

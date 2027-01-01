@@ -141,6 +141,12 @@
 
 </div>
 <script src="https://cdn.jsdelivr.net/npm/video.js@8/dist/video.min.js"></script>
-<script src="app.js?v=5"></script>
+<!-- DASH (.mpd) support, in case any account/category ever serves it instead of HLS -->
+<script src="https://cdn.jsdelivr.net/npm/dashjs@4/dist/dash.all.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/videojs-contrib-dash@5/dist/videojs-contrib-dash.min.js"></script>
+<!-- Raw MPEG-TS (.ts) support — a browser can't play a raw continuous .ts stream natively; this is
+     the fallback format tried when a channel's .m3u8 (HLS) playback fails. -->
+<script src="https://cdn.jsdelivr.net/npm/mpegts.js@1/dist/mpegts.min.js"></script>
+<script src="app.js?v=6"></script>
 </body>
 </html>
