@@ -48,6 +48,10 @@
   </div>
 
 </div>
+<!-- Chromium-based browsers have no native HLS support; hls.js is the fallback (see app.js). Loaded
+     from a CDN since it only needs to work in the viewer's own browser, which has normal internet
+     access even when this project's build tooling doesn't. -->
+<script src="https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
