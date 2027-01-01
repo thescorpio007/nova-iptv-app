@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<widget xmlns="http://www.w3.org/ns/widgets" xmlns:tizen="http://tizen.org/ns/widgets"
+    id="http://novaiptv.app/tv" version="1.0.0" viewmodes="maximized">
+    <tizen:application id="NovaIPTVTV.NovaIPTVTV" package="NovaIPTVTV" required_version="2.4"/>
+    <name>Nova IPTV</name>
+    <icon>icon.png</icon>
+    <content src="index.html"/>
+    <tizen:profile name="tv-samsung"/>
+    <feature name="http://tizen.org/feature/screen.size.normal.1080.1920"/>
+    <tizen:privilege name="http://tizen.org/privilege/tv.inputdevice"/>
+    <tizen:privilege name="http://tizen.org/privilege/application.launch"/>
+    <tizen:setting screen-orientation="landscape" context-menu="disable" background-support="disable"
+        encryption="disable" install-location="auto" hwkey-event="enable"/>
+</widget>

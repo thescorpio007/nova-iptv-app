@@ -1,0 +1,12 @@
+{
+  "id": "com.novaiptv.tv",
+  "version": "1.0.0",
+  "vendor": "A.H",
+  "type": "web",
+  "main": "index.html",
+  "title": "Nova IPTV",
+  "icon": "icon.png",
+  "largeIcon": "icon.png",
+  "splashBackground": "icon.png",
+  "bgColor": "#0b0b0c"
+}

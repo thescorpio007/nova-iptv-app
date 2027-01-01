@@ -1,0 +1,58 @@
+/* Nova IPTV — Smart TV web app, stage 1. Big, high-contrast, TV-safe-area styling (10% overscan margin). */
+* { box-sizing: border-box; margin: 0; padding: 0; font-family: Arial, Helvetica, sans-serif; }
+html, body { width: 100%; height: 100%; background: #0b0b0c; color: #f2f2f2; overflow: hidden; }
+#app { width: 100%; height: 100%; padding: 4vh 5vw; display: flex; flex-direction: column; }
+.screen { display: none; width: 100%; height: 100%; flex-direction: column; }
+.screen.active { display: flex; }
+
+.brand { font-size: 2.2vh; color: #8a8a8a; margin-bottom: 2vh; }
+.brand b { color: #e24b4a; }
+
+/* Login screen */
+#loginForm { display: flex; flex-direction: column; gap: 2vh; max-width: 640px; margin: auto; width: 100%; }
+#loginForm h1 { font-size: 3.4vh; font-weight: 500; margin-bottom: 1vh; }
+.field label { display: block; font-size: 2vh; color: #b5b5b5; margin-bottom: 0.6vh; }
+.field input {
+  width: 100%; font-size: 2.4vh; padding: 1.4vh 1.6vh; border-radius: 8px;
+  border: 2px solid #3a3a3c; background: #1c1c1e; color: #fff; outline: none;
+}
+.field input.focused { border-color: #378ade; background: #232327; }
+#loginError { color: #ff6b6b; font-size: 2vh; min-height: 3vh; }
+.btn {
+  font-size: 2.4vh; padding: 1.4vh; border-radius: 8px; border: 2px solid #3a3a3c;
+  background: #1c1c1e; color: #fff; text-align: center; cursor: pointer;
+}
+.btn.focused { border-color: #378ade; background: #2a4a6a; }
+
+/* Channel list screen */
+#channelsScreen .top { display: flex; align-items: center; gap: 3vw; margin-bottom: 2vh; }
+#channelsScreen .top h2 { font-size: 2.8vh; font-weight: 500; }
+#catRow { display: flex; gap: 1.4vw; overflow: hidden; margin-bottom: 2vh; flex-shrink: 0; }
+.cat-pill {
+  font-size: 2vh; padding: 0.8vh 1.8vh; border-radius: 999px; border: 2px solid #3a3a3c;
+  background: #1c1c1e; white-space: nowrap;
+}
+.cat-pill.selected { background: #e24b4a33; border-color: #e24b4a; }
+.cat-pill.focused { border-color: #378ade; }
+
+#channelList { flex: 1; overflow: hidden; display: flex; flex-direction: column; gap: 1vh; }
+.channel-row {
+  display: flex; align-items: center; gap: 2vw; font-size: 2.4vh; padding: 1.2vh 1.6vh;
+  border-radius: 8px; border: 2px solid transparent; background: #18181a;
+}
+.channel-row.focused { border-color: #378ade; background: #20324a; }
+.channel-num { color: #8a8a8a; width: 4ch; text-align: right; }
+
+#statusLine { font-size: 2vh; color: #8a8a8a; margin-top: 1vh; }
+
+/* Player screen */
+#playerScreen { background: #000; justify-content: center; align-items: center; }
+#video { width: 100%; height: 100%; background: #000; }
+#playerOverlay {
+  position: absolute; left: 0; right: 0; bottom: 0; padding: 3vh 5vw;
+  background: linear-gradient(transparent, rgba(0,0,0,0.85));
+  font-size: 2.4vh; display: flex; flex-direction: column; gap: 0.6vh;
+}
+#playerOverlay.hidden { display: none; }
+#playerTitle { font-size: 3vh; font-weight: 500; }
+#playerHint { color: #9a9a9a; font-size: 2vh; }
