@@ -1,6 +1,6 @@
 /* Nova IPTV — Smart TV web app, stage 1 (shared core: Hisense/VIDAA, Samsung/Tizen, LG/webOS).
- * Plain JS, no build step, no external libraries (none could be vendored from this environment —
- * relies on each TV browser's native <video> HLS support; see the "Known limits" note at the bottom). */
+ * Plain JS, no build step. The one external library is Video.js (loaded from a CDN in index.html),
+ * which provides the player itself — control bar and HLS decoding both — see the "Playback" section. */
 
 var STORE_KEY = 'nova_iptv_tv_account';
 
@@ -172,74 +172,42 @@ function renderChannels() {
 }
 
 /* ---------- Playback ----------
- * Most smart TV browsers (Tizen, webOS) and Safari/WebKit play an .m3u8 URL natively in a plain
- * <video> tag. Chromium-based browsers (Chrome, and most Android browsers including the one you
- * likely tested with) do NOT support HLS natively at all — they need hls.js, which demuxes the
- * HLS segments in JavaScript and feeds them in through the Media Source Extensions API. hls.js is
- * loaded from a CDN in index.html; this just picks whichever path the current browser supports. */
-var hlsInstance = null;
+ * Video.js is the player: it gives a full control bar (seek, volume, fullscreen, quality menu) and
+ * handles HLS itself via its own built-in videojs-http-streaming tech, which (like hls.js before it)
+ * decodes HLS through Media Source Extensions rather than trusting a browser's own HLS claim — that
+ * trust is what caused the earlier silent black screen ("source isn't supported"), since some Android
+ * browsers report HLS support they don't actually have. One player instance is created once and
+ * reused for every channel (re-creating it per channel is unnecessary and leaks DOM listeners). */
+var player = null;
+
+function getPlayer() {
+  if (!player) {
+    player = videojs('video', { autoplay: true, controls: true, preload: 'auto', fluid: false });
+    player.on('error', function () {
+      var err = player.error();
+      var msg = err && err.message ? err.message : 'the stream could not be played';
+      showPlayerError('Could not play this channel (' + msg + '). The server may not support this format, or is blocking this connection.');
+    });
+    player.on('playing', function () { $('playerHint').textContent = ''; });
+  }
+  return player;
+}
 
 function showPlayerError(msg) {
-  var hint = $('playerHint');
-  hint.textContent = msg;
-  hint.style.color = '#ff6b6b';
+  $('playerHint').textContent = msg;
 }
 
 function playChannel(ch) {
   showScreen('player');
   $('playerTitle').textContent = ch.name || 'Channel';
-  var hint = $('playerHint');
-  hint.style.color = '';
-  hint.textContent = 'Loading…';
-  var video = $('video');
+  $('playerHint').textContent = 'Loading…';
   var url = streamUrl(state.account, ch.stream_id);
-
-  // A plain <video> gives no useful reason when a stream fails — this is the only signal we get
-  // for the native-HLS path (Tizen/webOS/Safari). Without it, a broken stream is just a black
-  // screen forever with no clue why.
-  video.onerror = function () {
-    var code = video.error ? video.error.code : 0;
-    var reason = { 1: 'playback aborted', 2: 'network error', 3: 'the stream could not be decoded', 4: 'the source isn’t supported' }[code] || 'unknown error';
-    showPlayerError('Could not play this channel (' + reason + '). The server may not support this format, or is blocking this connection.');
-  };
-
-  // hls.js is checked FIRST, not as a fallback: several Android/Chromium-based browsers report
-  // canPlayType('application/vnd.apple.mpegurl') as supported when they can't actually decode it
-  // (confirmed — this is exactly what produced the silent black screen / "source isn't supported"
-  // error). hls.js uses Media Source Extensions directly, which is far more reliably supported
-  // than trusting a browser's own HLS claim. Native <video> is now only used when hls.js itself
-  // isn't available at all (older/non-MSE TV browsers, or genuine Safari/WebKit HLS playback).
-  if (window.Hls && Hls.isSupported()) {
-    hlsInstance = new Hls();
-    hlsInstance.on(Hls.Events.ERROR, function (event, data) {
-      if (!data.fatal) return; // hls.js retries plenty of non-fatal errors on its own
-      var reason =
-        data.type === 'networkError' ? 'could not reach the stream (' + (data.details || 'network error') + ')' :
-        data.type === 'mediaError' ? 'the stream could not be decoded (' + (data.details || 'media error') + ')' :
-        (data.details || 'unknown error');
-      showPlayerError('Could not play this channel: ' + reason + '.');
-    });
-    hlsInstance.on(Hls.Events.MANIFEST_PARSED, function () {
-      hint.style.color = '';
-      hint.textContent = 'Back to return to the channel list';
-    });
-    hlsInstance.loadSource(url);
-    hlsInstance.attachMedia(video);
-  } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
-    // hls.js itself isn't available (failed to load, or an older TV browser without MSE) — fall
-    // back to whatever native HLS support the browser claims to have.
-    video.src = url;
-  } else {
-    showPlayerError('This browser cannot play HLS video at all — try a different browser.');
-    return;
-  }
-  video.play().catch(function () { /* autoplay can be blocked until a user gesture; the tap/Enter that got us here counts as one on most browsers */ });
+  getPlayer().src({ src: url, type: 'application/x-mpegURL' });
+  getPlayer().play().catch(function () { /* autoplay can be blocked until a user gesture; the tap/Enter that got us here counts as one on most browsers */ });
 }
 
 function stopPlayback() {
-  var video = $('video');
-  if (hlsInstance) { try { hlsInstance.destroy(); } catch (e) {} hlsInstance = null; }
-  try { video.pause(); video.removeAttribute('src'); video.load(); } catch (e) {}
+  if (player) { try { player.pause(); player.reset(); } catch (e) {} }
 }
 
 /* ---------- Key handling (normalised across Tizen / webOS / VIDAA / generic) ---------- */
@@ -345,9 +313,11 @@ function boot() {
 document.addEventListener('DOMContentLoaded', boot);
 
 /* ---------- Known limits (stage 1) ----------
- * - No hls.js: relies on each TV browser's native <video> HLS support. Expected fine on real Tizen/
- *   webOS/VIDAA hardware (all WebKit-based with native HLS), but genuinely unverified from here —
- *   there's no real TV browser available in this environment to test against.
+ * - Player: Video.js + its built-in HLS handling, confirmed working on a real phone browser after
+ *   two rounds of fixing how playback decides which path to use (see git history on this file).
+ *   Not yet verified on real Tizen/webOS/VIDAA TV hardware — there's none available from here to
+ *   test against — but Video.js is a mainstream, widely deployed player so this is lower-risk than
+ *   the original native-<video>-only approach was.
  * - CORS: player_api.php calls go straight from the TV browser to your Xtream server. If that server
  *   doesn't send CORS headers, the channel list will fail to load even though the server itself is fine.
  *   <video> playback itself is not subject to the same restriction.
