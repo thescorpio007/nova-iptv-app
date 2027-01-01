@@ -147,10 +147,6 @@
 <!-- Raw MPEG-TS (.ts) support — a browser can't play a raw continuous .ts stream natively; this is
      the fallback format tried when a channel's .m3u8 (HLS) playback fails. -->
 <script src="https://cdn.jsdelivr.net/npm/mpegts.js@1/dist/mpegts.min.js"></script>
-<!-- Experimental, Films/Series-only last resort: FFmpeg compiled to WebAssembly, for in-browser
-     transcoding when every standard container fails. Only downloaded/initialised the first time a
-     channel actually needs it (~25MB), not on every page load. -->
-<script src="https://cdn.jsdelivr.net/npm/@ffmpeg/ffmpeg@0.11.6/dist/ffmpeg.min.js"></script>
-<script src="app.js?v=9"></script>
+<script src="app.js?v=10"></script>
 </body>
 </html>
