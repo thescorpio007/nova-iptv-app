@@ -453,8 +453,8 @@ function renderFilmList() {
 
 function playVod(f) {
   state.playback = null; // fresh item — don't carry over another item's tried-formats list
-  var ext = f.container_extension || 'mp4';
-  playItem(movieUrl(f.__account, f.stream_id, ext), f.name || 'Film', ext);
+  var chain = vodFormatChain(f.container_extension);
+  attemptVodFormat(function (ext) { return movieUrl(f.__account, f.stream_id, ext); }, f.name || 'Film', chain, 0);
 }
 
 /* ---------- Series — categories, then series, then (one level deeper) episodes ---------- */
@@ -565,7 +565,8 @@ function seriesRowEnter(idx) {
 
 function playEpisode(ep) {
   state.playback = null; // fresh item — don't carry over another item's tried-formats list
-  playItem(episodeUrl(ep.__account, ep.id, ep.ext), ep.label, ep.ext);
+  var chain = vodFormatChain(ep.ext);
+  attemptVodFormat(function (ext) { return episodeUrl(ep.__account, ep.id, ext); }, ep.label, chain, 0);
 }
 
 // Shared row renderer for Live/Films/Series' normal (non-search) item lists.
@@ -759,6 +760,25 @@ function attemptLiveFormat(ch, formatIdx) {
   var ext = LIVE_FORMAT_CHAIN[formatIdx];
   playItem(streamUrl(ch.__account, ch.stream_id, ext), ch.name || 'Channel', ext, {
     onFail: function () { attemptLiveFormat(ch, formatIdx + 1); },
+  });
+}
+
+// Films/Series get the same idea as Live TV: Xtream reports one container extension per item (e.g.
+// "mkv"), but the same stream_id usually also answers to other extensions, often transcoded/remuxed
+// on the fly by the panel — so if the reported container fails (a common one: the browser simply
+// can't decode MKV's codec even though the container itself is fine), retry with the usual
+// alternates before giving up. The reported extension is always tried first since it's the most
+// likely to be correct.
+function vodFormatChain(primaryExt) {
+  var chain = [primaryExt || 'mp4'];
+  ['mp4', 'mkv', 'm3u8', 'ts'].forEach(function (e) { if (chain.indexOf(e) === -1) chain.push(e); });
+  return chain;
+}
+function attemptVodFormat(urlFn, title, chain, idx) {
+  if (idx >= chain.length) { handlePlaybackFailure({ network: false, text: 'every known format failed' }); return; }
+  var ext = chain[idx];
+  playItem(urlFn(ext), title, ext, {
+    onFail: function () { attemptVodFormat(urlFn, title, chain, idx + 1); },
   });
 }
 
