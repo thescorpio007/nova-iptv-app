@@ -203,11 +203,13 @@ function playChannel(ch) {
     showPlayerError('Could not play this channel (' + reason + '). The server may not support this format, or is blocking this connection.');
   };
 
-  if (video.canPlayType('application/vnd.apple.mpegurl')) {
-    // Native HLS support (Tizen, webOS, Safari/WebKit TV browsers).
-    video.src = url;
-  } else if (window.Hls && Hls.isSupported()) {
-    // Chromium-based browsers (Chrome, most Android browsers) — hls.js fallback.
+  // hls.js is checked FIRST, not as a fallback: several Android/Chromium-based browsers report
+  // canPlayType('application/vnd.apple.mpegurl') as supported when they can't actually decode it
+  // (confirmed — this is exactly what produced the silent black screen / "source isn't supported"
+  // error). hls.js uses Media Source Extensions directly, which is far more reliably supported
+  // than trusting a browser's own HLS claim. Native <video> is now only used when hls.js itself
+  // isn't available at all (older/non-MSE TV browsers, or genuine Safari/WebKit HLS playback).
+  if (window.Hls && Hls.isSupported()) {
     hlsInstance = new Hls();
     hlsInstance.on(Hls.Events.ERROR, function (event, data) {
       if (!data.fatal) return; // hls.js retries plenty of non-fatal errors on its own
@@ -223,6 +225,10 @@ function playChannel(ch) {
     });
     hlsInstance.loadSource(url);
     hlsInstance.attachMedia(video);
+  } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+    // hls.js itself isn't available (failed to load, or an older TV browser without MSE) — fall
+    // back to whatever native HLS support the browser claims to have.
+    video.src = url;
   } else {
     showPlayerError('This browser cannot play HLS video at all — try a different browser.');
     return;
