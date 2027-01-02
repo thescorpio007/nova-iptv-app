@@ -887,6 +887,83 @@ function onBack() {
   // On the login screen, Back has nothing sensible to do — leave it to the platform's own default.
 }
 
+/* ---------- AI Live Subtitles (experimental) ----------
+ * Step 1 only, per plan: a standalone connectivity test, not the real feature yet. It answers one
+ * question in isolation — can this browser reach Groq's API directly with no server in between? —
+ * using a short MICROPHONE clip rather than the channel's own audio, specifically so a failure here
+ * can only mean one thing (Groq's CORS policy), not get tangled up with the separate, still-untested
+ * question of whether a channel's cross-origin audio can even be captured via Web Audio API at all.
+ * The key lives only in this browser's localStorage — never sent anywhere but directly to Groq,
+ * never written to the project doc or any file in this repo. */
+var GROQ_KEY_STORAGE = 'novaiptv_groq_key';
+
+function loadGroqKey() {
+  try { return localStorage.getItem(GROQ_KEY_STORAGE) || ''; } catch (e) { return ''; }
+}
+function saveGroqKey(key) {
+  try { localStorage.setItem(GROQ_KEY_STORAGE, key); } catch (e) { /* storage unavailable — key just won't persist */ }
+}
+function renderGroqKeyStatus() {
+  var key = loadGroqKey();
+  $('groqKeyStatus').textContent = key ? 'Key saved (ending …' + key.slice(-4) + ').' : 'No key saved yet.';
+}
+
+function testGroqConnection() {
+  var key = loadGroqKey();
+  var resultEl = $('groqTestResult');
+  if (!key) { resultEl.textContent = 'Save a Groq API key above first.'; return; }
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    resultEl.textContent = 'This browser doesn\u2019t support microphone capture (getUserMedia unavailable).';
+    return;
+  }
+  resultEl.textContent = 'Requesting microphone permission\u2026';
+  navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
+    var mimeType = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus'].filter(function (t) {
+      return window.MediaRecorder && MediaRecorder.isTypeSupported(t);
+    })[0];
+    if (!mimeType) {
+      stream.getTracks().forEach(function (t) { t.stop(); });
+      resultEl.textContent = 'This browser\u2019s MediaRecorder doesn\u2019t support a usable audio format.';
+      return;
+    }
+    var recorder = new MediaRecorder(stream, { mimeType: mimeType });
+    var chunks = [];
+    recorder.ondataavailable = function (e) { if (e.data && e.data.size) chunks.push(e.data); };
+    recorder.onstop = function () {
+      stream.getTracks().forEach(function (t) { t.stop(); });
+      var blob = new Blob(chunks, { type: mimeType });
+      resultEl.textContent = 'Recorded ' + Math.round(blob.size / 1024) + 'KB — sending to Groq\u2026';
+      var form = new FormData();
+      form.append('file', blob, 'test.webm');
+      form.append('model', 'whisper-large-v3-turbo');
+      fetch('https://api.groq.com/openai/v1/audio/translations', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + key },
+        body: form,
+      }).then(function (res) {
+        return res.json().then(function (data) { return { ok: res.ok, status: res.status, data: data }; });
+      }).then(function (r) {
+        if (r.ok) {
+          resultEl.textContent = '\u2705 Groq reached successfully. Transcribed/translated text: "' + (r.data.text || '(empty — clip was probably just silence, but the connection itself worked)') + '"';
+        } else {
+          resultEl.textContent = '\u274c Groq responded with an error (HTTP ' + r.status + '): ' + (r.data && r.data.error && r.data.error.message ? r.data.error.message : JSON.stringify(r.data));
+        }
+      }).catch(function (err) {
+        // A generic network-level failure here (rather than an HTTP error response) is the classic
+        // signature of a CORS block — the browser refuses to hand back ANY detail in that case, so
+        // this is as precise as the message can honestly get.
+        resultEl.textContent = '\u274c Could not reach Groq at all (' + (err && err.message ? err.message : 'network error') +
+          '). This is the typical signature of the browser blocking the request for CORS reasons — if so, direct browser calls to Groq aren\u2019t possible and we\u2019d need a small proxy instead.';
+      });
+    };
+    recorder.start();
+    resultEl.textContent = 'Recording 4 seconds from your microphone\u2026 say something!';
+    setTimeout(function () { recorder.stop(); }, 4000);
+  }).catch(function (err) {
+    resultEl.textContent = 'Microphone permission was not granted (' + (err && err.message ? err.message : 'denied') + ').';
+  });
+}
+
 /* ---------- Boot ---------- */
 function boot() {
   document.addEventListener('keydown', onKeyDown);
@@ -921,6 +998,14 @@ function boot() {
   $('addAccountBtn').addEventListener('click', function () { openAccountForm(null); });
   $('accCancelBtn').addEventListener('click', closeAccountForm);
   $('accSaveBtn').addEventListener('click', saveAccountForm);
+
+  renderGroqKeyStatus();
+  $('saveGroqKeyBtn').addEventListener('click', function () {
+    saveGroqKey($('groqKeyInput').value.trim());
+    renderGroqKeyStatus();
+    $('groqTestResult').textContent = '';
+  });
+  $('testGroqBtn').addEventListener('click', testGroqConnection);
 
   // Search — debounced so it doesn't hammer every account's server on every keystroke.
   [['liveSearch', 'live'], ['filmSearch', 'films'], ['seriesSearch', 'series']].forEach(function (pair) {
