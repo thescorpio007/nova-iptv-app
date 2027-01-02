@@ -12,7 +12,7 @@
 <!-- ?v=N cache-busts style.css/app.js — bump N on every deploy that touches either file, or a
      browser can keep serving an old cached copy alongside the new HTML (this caused the nav bar
      to show unstyled once already, from caching across several quick redeploys in one session). -->
-<link rel="stylesheet" href="style.css?v=7">
+<link rel="stylesheet" href="style.css?v=8">
 </head>
 <body>
 <div id="app">
@@ -123,6 +123,24 @@
           <div id="accSaveBtn" class="btn">Save</div>
         </div>
       </div>
+
+      <div class="ai-subtitles-section">
+        <h3>AI Live Subtitles (experimental)</h3>
+        <div class="field">
+          <label for="groqKeyInput">Free Groq API key (get one at console.groq.com)</label>
+          <div class="field-input-row">
+            <input id="groqKeyInput" type="password" placeholder="gsk_...">
+            <div class="field-btn" data-action="clear" data-target="groqKeyInput" title="Clear">&#10005;</div>
+            <div class="field-btn" data-action="paste" data-target="groqKeyInput" title="Paste">&#128203;</div>
+          </div>
+        </div>
+        <div class="form-actions">
+          <div id="saveGroqKeyBtn" class="btn">Save key</div>
+          <div id="testGroqBtn" class="btn">Test connection (records 4s from your mic)</div>
+        </div>
+        <div id="groqKeyStatus" class="section-hint"></div>
+        <div id="groqTestResult" class="section-hint"></div>
+      </div>
     </div>
   </div>
 
@@ -147,6 +165,6 @@
 <!-- Raw MPEG-TS (.ts) support — a browser can't play a raw continuous .ts stream natively; this is
      the fallback format tried when a channel's .m3u8 (HLS) playback fails. -->
 <script src="https://cdn.jsdelivr.net/npm/mpegts.js@1/dist/mpegts.min.js"></script>
-<script src="app.js?v=10"></script>
+<script src="app.js?v=11"></script>
 </body>
 </html>
