@@ -57,6 +57,18 @@ class Storage(context: Context) {
         get() = prefs.getString("user_agent", DEFAULT_USER_AGENT) ?: DEFAULT_USER_AGENT
         set(value) = prefs.edit().putString("user_agent", value.ifBlank { DEFAULT_USER_AGENT }).apply()
 
+    /** AI Live Subtitles (experimental, cloud engine): your own free Groq API key. Never logged or
+     * sent anywhere but directly to Groq. */
+    var groqApiKey: String
+        get() = prefs.getString("groq_api_key", "") ?: ""
+        set(value) = prefs.edit().putString("groq_api_key", value.trim()).apply()
+
+    /** Whether AI Live Subtitles should start on automatically for new playback — the player's own
+     * subtitles button can still toggle it per session regardless of this default. */
+    var liveSubtitlesEnabled: Boolean
+        get() = prefs.getBoolean("live_subtitles_enabled", false)
+        set(value) = prefs.edit().putBoolean("live_subtitles_enabled", value).apply()
+
     /** Keep rolling buffers / caches in Download/NovaIPTV instead of the app's hidden folder. */
     var usePublicFolder: Boolean
         get() = prefs.getBoolean("use_public_folder", false)

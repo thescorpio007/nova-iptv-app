@@ -412,6 +412,7 @@ fun SettingsScreen(vm: MainViewModel) {
             "▶  PLAYER" to {
                 SettingsSubHeader("🔊 PLAYER & SOUND"); PlayerSettings(vm, 1)
                 SettingsSubHeader("🎞 PLAYBACK & RECORDING"); PlayerSettings(vm, 2); engineCard()
+                SettingsSubHeader("🗨 AI LIVE SUBTITLES"); LiveSubtitlesSettings(vm)
             },
             "🎬  FILMS & DOWNLOADS" to { DownloadSettings(vm); WebSettings() },
             "💾  STORAGE" to { StorageSettings(vm); BuffersSummary() },

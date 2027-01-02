@@ -127,6 +127,8 @@ class PlayerActivity : ComponentActivity() {
     private lateinit var recButton: TextView
     private lateinit var rewindButton: TextView
     private lateinit var liveButton: TextView
+    private lateinit var subtitleButton: TextView
+    private lateinit var liveSubtitleView: TextView
     private lateinit var downloadButton: TextView
     private lateinit var externalButton: TextView
     private var externalSuggested = false
@@ -569,6 +571,7 @@ class PlayerActivity : ComponentActivity() {
         val syncButton = pill("🔊 Sound sync") { showSoundSync() }.also { syncPill = it }
         val nightButton = pill("🌙 Night mode: Off") { toggleNight() }.also { nightPill = it }
         val hideButton = pill("⬛ Hide picture") { hidePicture() }
+        subtitleButton = pill(liveSubtitleLabel()) { toggleLiveSubtitles() }
         // 🗗 Floating window: Settings-gated (off by default) and needs Android 8.0+ for real Picture-in-Picture.
         val pipButton = pill("🗗 Floating window") { enterFloatingWindow() }
             .also { if (android.os.Build.VERSION.SDK_INT < 26 || !app.storage.floatingWindow) it.visibility = View.GONE }
@@ -576,7 +579,7 @@ class PlayerActivity : ComponentActivity() {
         val buttons = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            listOf(backPill, prevButton, nextButton, rewindButton, pauseButton, forwardButton, liveButton, similarButton, recButton, tracksButton, nightButton, boostButton, syncButton, hideButton, infoButton, favButton, externalButton, castButton, pipButton, rotateButton, aspectButton, downloadButton)
+            listOf(backPill, prevButton, nextButton, rewindButton, pauseButton, forwardButton, liveButton, similarButton, recButton, tracksButton, nightButton, boostButton, syncButton, hideButton, subtitleButton, infoButton, favButton, externalButton, castButton, pipButton, rotateButton, aspectButton, downloadButton)
                 .forEach { addView(it) }
         }
         val buttonScroller = HorizontalScrollView(this).apply {
@@ -766,6 +769,26 @@ class PlayerActivity : ComponentActivity() {
         root.addView(speedBadge, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply {
             topMargin = dp(54); leftMargin = dp(16)
         })
+        // 🗨 AI Live Subtitles (experimental): a closed-caption-style overlay near the bottom, visible
+        // whether or not the control bar is showing — only shown once there's actual text to display.
+        liveSubtitleView = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+            setTypeface(typeface, Typeface.BOLD)
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(0xCC000000.toInt()) }
+            visibility = View.GONE
+        }
+        root.addView(liveSubtitleView, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+            bottomMargin = dp(90); leftMargin = dp(24); rightMargin = dp(24)
+        })
+        lifecycleScope.launch {
+            com.nova.iptv.player.LiveSubtitles.subtitleText.collect { text ->
+                liveSubtitleView.text = text
+                liveSubtitleView.visibility = if (text.isBlank()) View.GONE else View.VISIBLE
+            }
+        }
         root.addView(vod.panel)
         buildChannelPanel(root)
         buildRecentBar(root)
@@ -1311,6 +1334,27 @@ class PlayerActivity : ComponentActivity() {
         Toast.makeText(
             this,
             if (GainProcessor.night) "🌙 Night mode on · loud scenes softened, voices kept clear" else "🌙 Night mode off",
+            Toast.LENGTH_SHORT,
+        ).show()
+    }
+
+    // ------------------------------------------------------------------ 🗨 AI Live Subtitles (experimental)
+
+    private fun liveSubtitleLabel(): String =
+        if (com.nova.iptv.player.LiveSubtitles.enabled) "🗨 AI Subtitles: On" else "🗨 AI Subtitles"
+
+    private fun toggleLiveSubtitles() {
+        if (!com.nova.iptv.player.LiveSubtitles.enabled && app.storage.groqApiKey.isBlank()) {
+            Toast.makeText(this, "Add a free Groq API key in Settings → Player → AI Live Subtitles first", Toast.LENGTH_LONG).show()
+            return
+        }
+        com.nova.iptv.player.LiveSubtitles.enabled = !com.nova.iptv.player.LiveSubtitles.enabled
+        app.storage.liveSubtitlesEnabled = com.nova.iptv.player.LiveSubtitles.enabled
+        if (!com.nova.iptv.player.LiveSubtitles.enabled) com.nova.iptv.player.LiveSubtitles.reset()
+        subtitleButton.text = liveSubtitleLabel()
+        Toast.makeText(
+            this,
+            if (com.nova.iptv.player.LiveSubtitles.enabled) "🗨 AI subtitles on — translated text appears a few seconds behind live audio" else "🗨 AI subtitles off",
             Toast.LENGTH_SHORT,
         ).show()
     }

@@ -131,6 +131,11 @@ object PlayerFactory {
         quickStart: Boolean = false,
     ): ExoPlayer {
         val s = app.storage
+        // New playback: sync the subtitle engine's config from settings and clear any stale text
+        // left over from whatever was playing before.
+        LiveSubtitles.apiKey = s.groqApiKey
+        LiveSubtitles.enabled = s.liveSubtitlesEnabled
+        LiveSubtitles.reset()
         val live = mode.isLive
 
         // Rolling buffer:
@@ -252,7 +257,7 @@ object PlayerFactory {
                     androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context)
                         .setEnableFloatOutput(enableFloatOutput)
                         .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-                        .setAudioProcessors(arrayOf<androidx.media3.common.audio.AudioProcessor>(GainProcessor()))
+                        .setAudioProcessors(arrayOf<androidx.media3.common.audio.AudioProcessor>(GainProcessor(), LiveSubtitles.newTeeProcessor()))
                         .build()
                 )
         }
